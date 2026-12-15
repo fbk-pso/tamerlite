@@ -447,18 +447,6 @@ PERFORMANCE_PRUNES: list[
     ),
     (
         (
-            "counter",
-            "counter_to_50",
-            "interpreted_functions_in_conditions",
-            "interpreted_functions_in_boolean_assignment",
-        ),
-        lambda c: c.heuristic == "hmax_explicit",
-        "hmax_explicit enumerates values forever on a dead end these bounded "
-        "counters can reach: its relaxation applies an increase to every "
-        "reachable value",
-    ),
-    (
-        (
             "temporal_counter",
             "IF_in_conditions_complex_1",
             "go_home_with_rain_and_interpreted_functions",
@@ -6130,3 +6118,57 @@ def test_bound_conditions_skip_implied_sides():
     # Stated on the fluent, the shape of a guard precondition.
     assert [str(c) for c in inc_conditions] == ["(c <= 8)"]
     assert [str(c) for c in dec_conditions] == ["(2 <= c)"]
+
+
+@pytest.mark.parametrize(
+    "c_type, expected",
+    [
+        (IntType(0, 3), None),
+        (RealType(0, Fraction(7, 2)), None),
+        (IntType(), 5),
+    ],
+    ids=["int", "real", "unbounded"],
+)
+@pytest.mark.parametrize("disable_rustamer", [True, False])
+def test_hmax_explicit_respects_bounds(c_type, expected, disable_rustamer):
+    """`HMaxExplicit` enumerates an effect on every reachable value, also
+    those its event's bound condition excludes, and discards the results
+    outside the fluent's bounds. With `c <= 3`, the goal `c >= 5` is a dead
+    end and the value set of `c` stays finite; unbounded, the goal is 5
+    increases away."""
+    reload_tamerlite(disable_rustamer)
+    from tamerlite.core import HMaxExplicit
+
+    c = Fluent("c", c_type)
+    add = InstantaneousAction("add")
+    add.add_increase_effect(c, 1)
+    problem = Problem("hmax_explicit_bounds")
+    problem.add_fluent(c, default_initial_value=0)
+    problem.add_action(add)
+    problem.add_goal(GE(c, 5))
+
+    lifted_problem, ground_problem, map_back_action_instance = (
+        testing_utils.compile_problem(problem)
+    )
+    encoder = Encoder(
+        ground_problem,
+        lifted_problem,
+        map_back_action_instance,
+        symmetry_breaking=False,
+        compression_safe_actions=False,
+        relevance_analysis=False,
+    )
+    ss = encoder.search_space
+    init_state = ss.initial_state()
+    assert init_state is not None
+    assert encoder.goal is not None
+    heuristic = HMaxExplicit(
+        encoder.actions,
+        encoder.fluent_domains,
+        encoder.events,
+        encoder.goal,
+        internal_caching=False,
+        cache_value_in_state=False,
+        inadmissible_numeric_heuristic_variant=False,
+    )
+    assert heuristic.eval(init_state, ss) == expected

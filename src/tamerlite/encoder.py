@@ -468,10 +468,13 @@ class Encoder:
                 d: FluentDomain
                 if f.type.is_bool_type():
                     d = FluentDomain(FluentKind.BOOL)
-                elif f.type.is_int_type():
-                    d = FluentDomain(FluentKind.INT)
-                elif f.type.is_real_type():
-                    d = FluentDomain(FluentKind.REAL)
+                elif f.type.is_int_type() or f.type.is_real_type():
+                    numeric_type = cast(_RealType, f.type)
+                    d = FluentDomain(
+                        FluentKind.INT if f.type.is_int_type() else FluentKind.REAL,
+                        lower=numeric_type.lower_bound,
+                        upper=numeric_type.upper_bound,
+                    )
                 elif f.type.is_user_type():
                     d = FluentDomain(
                         FluentKind.OBJECT,
