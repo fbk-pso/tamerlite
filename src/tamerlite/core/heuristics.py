@@ -25,6 +25,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from enum import Enum
 from fractions import Fraction
+from typing import cast
 
 from tamerlite.core.search_space import (
     Action,
@@ -1663,6 +1664,18 @@ def HMax(
     )
 
 
+# A numeric fluent's type bounds, `(lower, upper)`; `None` is an unbounded side.
+_Bounds = tuple[int | Fraction | None, int | Fraction | None]
+
+
+def _within_bounds(v: ConstantNode, bounds: _Bounds) -> bool:
+    """Whether the numeric value `v` lies within `bounds`, `(lower, upper)`,
+    where `None` is an unbounded side."""
+    lower, upper = bounds
+    n = cast(int | Fraction, v)
+    return (lower is None or lower <= n) and (upper is None or n <= upper)
+
+
 class _ValueSet:
     """Per-fluent reachable-value tracking for `HMaxExplicit`: `values` is
     insertion-ordered (so "every value added after size `n`" is the slice
@@ -1808,6 +1821,12 @@ class HMaxExplicit(Heuristic):
     expression, an interpreted-function call) keeps the whole `Expression` and
     is cross-producted against its fluents' reachable values at eval time.
 
+    Conditions and effects are enumerated independently, so an effect can
+    produce a value outside its fluent's bounds, which no reachable state
+    holds. Such values are discarded when a round's values are merged, which
+    keeps a bounded int fluent's set finite. Values read from the evaluated
+    state are kept, including an undefined fluent's out-of-bounds default.
+
     This makes it interpreted-function-safe for free: an interpreted-function
     call is just another node `evaluate()` knows how to invoke, and the
     generic fluent-collecting scans (`_dedup_fluents`,
@@ -1839,6 +1858,13 @@ class HMaxExplicit(Heuristic):
         self._operators: list[OperatorHmax] = []
         self._extra_fluents: dict[Action, list[Fluent]] = {}
         self._num_fluents = len(fluent_domains)
+        # Per fluent, its type's `(lower, upper)` bounds, or `None` when it
+        # has neither. The bookkeeping fluents added below are bools, and get
+        # `None` once they all exist.
+        self._bounds: list[_Bounds | None] = [
+            None if d.lower is None and d.upper is None else (d.lower, d.upper)
+            for d in fluent_domains
+        ]
 
         for a, le in events.items():
             self._extra_fluents[a] = []
@@ -1874,6 +1900,7 @@ class HMaxExplicit(Heuristic):
                             a, tuple(conditions), tuple(effects), 1.0, effect_fluents
                         )
                     )
+        self._bounds.extend([None] * (self._num_fluents - len(self._bounds)))
         self._extra_goals: tuple[Expression, ...] = tuple(
             [(FluentNode(fe[-1]),) for fe in self._extra_fluents.values()]
         )
@@ -2084,7 +2111,10 @@ class HMaxExplicit(Heuristic):
             for fluent, vv in new_assignments.items():
                 value_set = assignments[fluent.idx]
                 prev_len = len(value_set)
+                bounds = self._bounds[fluent.idx]
                 for v in vv:
+                    if bounds is not None and not _within_bounds(v, bounds):
+                        continue
                     value_set.add(v)
                 if len(value_set) > prev_len:
                     next_assignments_changes.add(fluent)

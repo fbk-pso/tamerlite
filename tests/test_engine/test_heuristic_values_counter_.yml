@@ -82,6 +82,18 @@ hmax:
 - null
 - null
 - null
+hmax_explicit:
+- 2
+- 1
+- 0
+- null
+- null
+- null
+- null
+- null
+- null
+- null
+- null
 hmax_inadmissible:
 - 2
 - 1

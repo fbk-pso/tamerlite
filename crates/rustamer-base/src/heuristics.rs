@@ -114,13 +114,36 @@ pub enum HeuristicKind {
 ///
 /// `Objects` carries the fluent's own domain, which may legally be empty
 /// (a user type with no objects); the variant, not the emptiness, is what
-/// identifies an object-typed fluent.
+/// identifies an object-typed fluent. `Int`/`Real` carry their type's
+/// bounds, which only `HMaxExplicit` reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FluentDomain {
     Bool,
-    Int,
-    Real,
+    Int(NumericBounds),
+    Real(NumericBounds),
     Objects(Vec<Object>),
+}
+
+/// The bounds of a numeric fluent's type (`IntType(l, u)`/`RealType(l, u)`),
+/// `None` for an unbounded side: `FluentDomain.lower`/`upper` in
+/// `src/tamerlite/core/search_space.py`.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct NumericBounds {
+    pub lower: Option<BigRational>,
+    pub upper: Option<BigRational>,
+}
+
+impl NumericBounds {
+    fn is_unbounded(&self) -> bool {
+        self.lower.is_none() && self.upper.is_none()
+    }
+
+    /// Whether the numeric `value` lies within these bounds.
+    fn contains(&self, value: &ExpressionNode) -> PyResult<bool> {
+        let v = get_rational_from_expression_node(value)?;
+        Ok(self.lower.as_ref().is_none_or(|l| *l <= v)
+            && self.upper.as_ref().is_none_or(|u| v <= *u))
+    }
 }
 
 /// Wire tag for `FluentDomain`'s kind. Not a `#[pyclass]`: `FluentDomain`
@@ -162,13 +185,19 @@ fn extract_fluent_kind(obj: &Bound<'_, PyAny>) -> PyResult<FluentKind> {
 }
 
 /// Extracts one `FluentDomain` (`src/tamerlite/core/search_space.py`) from
-/// its Python side: reads `kind` and, only for the `Object` variant,
-/// `objects`.
+/// its Python side: reads `kind`, `lower`/`upper` for the numeric variants
+/// and `objects` for the `Object` variant.
 fn extract_fluent_domain(obj: &Bound<'_, PyAny>) -> PyResult<FluentDomain> {
+    let bounds = || -> PyResult<NumericBounds> {
+        Ok(NumericBounds {
+            lower: get_option_big_rational(&obj.getattr("lower")?)?,
+            upper: get_option_big_rational(&obj.getattr("upper")?)?,
+        })
+    };
     Ok(match extract_fluent_kind(&obj.getattr("kind")?)? {
         FluentKind::Bool => FluentDomain::Bool,
-        FluentKind::Int => FluentDomain::Int,
-        FluentKind::Real => FluentDomain::Real,
+        FluentKind::Int => FluentDomain::Int(bounds()?),
+        FluentKind::Real => FluentDomain::Real(bounds()?),
         FluentKind::Object => FluentDomain::Objects(obj.getattr("objects")?.extract()?),
     })
 }
@@ -1950,7 +1979,7 @@ impl DeleteRelaxationHeuristic {
                                 ]));
                             }
                         }
-                        FluentDomain::Int | FluentDomain::Real => {
+                        FluentDomain::Int(_) | FluentDomain::Real(_) => {
                             assert!(
                                 !constant_increase_effects.contains_key(&eff.fluent)
                                     && !constant_assign_effects.contains_key(&eff.fluent)
@@ -2751,6 +2780,9 @@ fn for_each_new_value(
     Ok(true)
 }
 
+/// Mirrors `HMaxExplicit` in `src/tamerlite/core/heuristics.py`, including
+/// its bound filter: a new value outside its fluent's `bounds`, which no
+/// reachable state holds, is discarded when a round's values are merged.
 #[derive(Clone, Debug)]
 pub struct HMaxExplicit {
     events: FxHashMap<Action, Vec<(Timing, Event)>>,
@@ -2762,6 +2794,9 @@ pub struct HMaxExplicit {
     operators: Vec<OperatorHmax>,
     operator_conditions_fluents: Vec<FxHashSet<Fluent>>,
     operator_effects_fluents: Vec<FxHashSet<Fluent>>,
+    /// Per fluent, its type's bounds, or `None` when it has neither; the
+    /// bookkeeping fluents (bools) get `None`.
+    bounds: Vec<Option<NumericBounds>>,
     internal_caching: HeuristicCache,
 }
 
@@ -2778,6 +2813,13 @@ impl HMaxExplicit {
         let mut extra_goals = Vec::new();
         let mut expression_manager = ExpressionManager::new();
         let mut num_fluents = fluent_domains.len();
+        let mut bounds: Vec<Option<NumericBounds>> = fluent_domains
+            .into_iter()
+            .map(|d| match d {
+                FluentDomain::Int(b) | FluentDomain::Real(b) if !b.is_unbounded() => Some(b),
+                _ => None,
+            })
+            .collect();
 
         for (a, le) in events.iter() {
             let mut a_extra_fluents = Vec::new();
@@ -2884,6 +2926,8 @@ impl HMaxExplicit {
             None
         };
 
+        bounds.resize(num_fluents, None);
+
         let res = HMaxExplicit {
             events,
             goals,
@@ -2894,6 +2938,7 @@ impl HMaxExplicit {
             operators,
             operator_conditions_fluents,
             operator_effects_fluents,
+            bounds,
             internal_caching: Arc::new(Mutex::new(internal_caching)),
         };
         Ok(res)
@@ -3102,7 +3147,13 @@ impl HMaxExplicit {
             }
             changed_list.clear();
             for (fluent, new_vv) in new_assignments {
+                let bounds = &self.bounds[fluent.idx];
                 for v in new_vv {
+                    if let Some(b) = bounds {
+                        if !b.contains(&v)? {
+                            continue;
+                        }
+                    }
                     if assignments[fluent.idx].insert(v) && !changed[fluent.idx] {
                         changed[fluent.idx] = true;
                         changed_list.push(fluent.idx);
