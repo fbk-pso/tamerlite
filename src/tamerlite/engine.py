@@ -45,7 +45,9 @@ from unified_planning.exceptions import (
     UPUsageError,
 )
 from unified_planning.model import FNode, InterpretedFunction, ProblemKind, StartTiming
+from unified_planning.model.fluent import get_all_fluent_exp
 from unified_planning.model.state import State
+from unified_planning.model.types import _RealType
 from unified_planning.plans import ActionInstance, PlanKind
 
 from tamerlite.converter import interpreted_function_scope, new_if_cache
@@ -410,6 +412,7 @@ class TamerLite(
         supported_kind.set_expression_duration("REAL_TYPE_DURATIONS")
         supported_kind.set_numbers("DISCRETE_NUMBERS")
         supported_kind.set_numbers("CONTINUOUS_NUMBERS")
+        supported_kind.set_numbers("BOUNDED_TYPES")
         supported_kind.set_problem_type("SIMPLE_NUMERIC_PLANNING")
         supported_kind.set_problem_type("GENERAL_NUMERIC_PLANNING")
         supported_kind.set_typing("FLAT_TYPING")
@@ -753,6 +756,18 @@ class TamerLite(
                 f"TamerLite does not support the quality metric {metric}."
             )
 
+    def _bounds_violated_result(self) -> up.engines.PlanGenerationResult:
+        """The result for a problem whose initial state violates the bound
+        of a fluent's type (`_initial_values_violate_bounds`): every plan
+        starts from that state, so no plan exists."""
+        logger.info("The initial state violates a bounded type")
+        return up.engines.PlanGenerationResult(
+            up.engines.PlanGenerationResultStatus.UNSOLVABLE_PROVEN,
+            None,
+            self.name,
+            {"expanded_states": str(0)},
+        )
+
     def _unsupported_result(
         self, error: UPUnsupportedProblemTypeError
     ) -> up.engines.PlanGenerationResult:
@@ -807,6 +822,9 @@ class TamerLite(
             )
         except UPUnsupportedProblemTypeError as e:
             yield self._unsupported_result(e)
+            return
+        if _initial_values_violate_bounds(problem):
+            yield self._bounds_violated_result()
             return
         original_problem = problem
 
@@ -931,7 +949,7 @@ class TamerLite(
                 )
             elif m.is_minimize_sequential_plan_length():
                 plan_length = up.model.Fluent(
-                    get_fresh_name(problem, "plan_length"), tm.IntType(0)
+                    get_fresh_name(problem, "plan_length"), tm.IntType()
                 )
                 problem.add_fluent(plan_length, default_initial_value=0)
                 for a in problem.actions:
@@ -950,7 +968,7 @@ class TamerLite(
                 )
                 actions_cost = up.model.Fluent(
                     get_fresh_name(problem, "actions_cost"),
-                    tm.RealType(lower_bound=0.0),
+                    tm.RealType(),
                 )
                 problem.add_fluent(actions_cost, default_initial_value=0)
                 for a in problem.actions:
@@ -1101,6 +1119,8 @@ class TamerLite(
             lifted_problem, ground_problem, map_back_action_instance = (
                 self._compile_problem(problem)
             )
+            if _initial_values_violate_bounds(problem):
+                return self._bounds_violated_result()
             elapsed_time = time.monotonic() - start_time
             logger.info(
                 "Solving '%s': actions=%d fluents=%d",
@@ -1442,6 +1462,35 @@ class TamerLite(
                 True,
                 is_any_action_compression_safe,
             )
+
+
+def _initial_values_violate_bounds(problem: "up.model.Problem") -> bool:
+    """Whether a defined initial value of `problem` lies outside the bounds of
+    its fluent's type (`IntType(l, u)`/`RealType(l, u)`). UP checks a bound as
+    a state invariant, the initial state included, so then no plan exists;
+    the encoder checks every later state (`Encoder._bound_conditions`).
+
+    Checked before compilation, on the problem as given:
+    `UndefinedInitialNumericRemover` replaces an undefined initial value with
+    a default that ignores bounds, while here an undefined value simply has
+    none (`initial_value` returns `None`) and is exempt. Only the groundings
+    of bounded fluents are enumerated."""
+    for fluent in problem.fluents:
+        fluent_type = fluent.type
+        if not (fluent_type.is_int_type() or fluent_type.is_real_type()):
+            continue
+        lower = cast(_RealType, fluent_type).lower_bound
+        upper = cast(_RealType, fluent_type).upper_bound
+        if lower is None and upper is None:
+            continue
+        for fluent_exp in get_all_fluent_exp(problem, fluent):
+            value = problem.initial_value(fluent_exp)
+            if value is None:
+                continue
+            v = value.constant_value()
+            if (lower is not None and v < lower) or (upper is not None and v > upper):
+                return True
+    return False
 
 
 def _ground(
