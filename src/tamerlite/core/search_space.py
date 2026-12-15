@@ -122,13 +122,23 @@ class FluentDomain:
     `FluentKind.OBJECT` -- an object type with no objects is legal and stays
     `()`, which is why the kind, not the emptiness, is what identifies an
     object-typed fluent.
+
+    `lower`/`upper` are the bounds of an `INT`/`REAL` fluent's type
+    (`IntType(l, u)`/`RealType(l, u)`), `None` for an unbounded side. Only
+    `HMaxExplicit` reads them, to discard relaxed values no reachable state
+    holds; the encoder's bound conditions are what enforce them.
     """
 
     kind: FluentKind
     objects: tuple[Object, ...] = ()
+    lower: int | Fraction | None = None
+    upper: int | Fraction | None = None
 
     def __post_init__(self) -> None:
         assert self.kind is FluentKind.OBJECT or len(self.objects) == 0
+        assert self.kind in (FluentKind.INT, FluentKind.REAL) or (
+            self.lower is None and self.upper is None
+        )
 
 
 @dataclass(eq=True, frozen=True)

@@ -2634,9 +2634,9 @@ def get_problem_if_signature_shapes() -> Problem:
       `if_reals_condition_effect_pizza` (`if_cut`/`if_available`, both over
       a `RealType()` parameter) -- both already arrive in `PROBLEMS` via
       `get_example_problems()`. Bool-typed arguments do appear in UP's
-      examples too (`simple_always_false`, `wet_if`), but only inside the
-      two that also require `BOUNDED_TYPES`, which TamerLite doesn't
-      support.
+      examples too (`simple_always_false`, `wet_if`), but only inside two
+      that also use `BOUNDED_TYPES`; this problem covers the shape without
+      bounded fluents.
     - An interpreted function nested directly inside another interpreted
       function's argument (`IF_outer(IF_inner(x))`) -- every other problem
       here only ever nests an IF's argument inside a plain fluent read,
@@ -3642,4 +3642,243 @@ def get_problem_undefined_discarded_bool_effect() -> Problem:
 
     problem.add_goal(done)
 
+    return problem
+
+
+def get_problem_bounded_counter(bounded: bool = True) -> Problem:
+    """An upper bound reached by increases: `add` increases `c` (of type
+    `int[0, 3]`) and `total`, `reset` sets `c` back to 0, and the goal is
+    `total >= 5`. Nothing but its own bound reads `c`, so only the bound
+    makes `reset` necessary: add, add, add, reset, add, add. Without
+    `bounded` (`c` unbounded) five `add`s suffice."""
+    problem = Problem("bounded_counter" if bounded else "unbounded_counter")
+    c = Fluent("c", IntType(0, 3) if bounded else IntType())
+    total = Fluent("total", IntType())
+    problem.add_fluent(c, default_initial_value=0)
+    problem.add_fluent(total, default_initial_value=0)
+
+    add = InstantaneousAction("add")
+    add.add_increase_effect(c, 1)
+    add.add_increase_effect(total, 1)
+    problem.add_action(add)
+
+    reset = InstantaneousAction("reset")
+    reset.add_precondition(GE(c, 1))
+    reset.add_effect(c, 0)
+    problem.add_action(reset)
+
+    problem.add_goal(GE(total, 5))
+    return problem
+
+
+def get_problem_bounded_battery() -> Problem:
+    """A lower bound reached by decreases: `move` decreases `battery` (of
+    type `real[0, 10]`, initially 10) by 4 and advances `pos`, `charge` sets
+    the battery back to 10, and the goal is `pos >= 3`. No precondition reads
+    `battery`: only its bound makes the third `move` wait for a `charge`."""
+    problem = Problem("bounded_battery")
+    battery = Fluent("battery", RealType(0, 10))
+    pos = Fluent("pos", IntType())
+    problem.add_fluent(battery, default_initial_value=10)
+    problem.add_fluent(pos, default_initial_value=0)
+
+    move = InstantaneousAction("move")
+    move.add_decrease_effect(battery, 4)
+    move.add_increase_effect(pos, 1)
+    problem.add_action(move)
+
+    charge = InstantaneousAction("charge")
+    charge.add_precondition(LT(battery, 10))
+    charge.add_effect(battery, 10)
+    problem.add_action(charge)
+
+    problem.add_goal(GE(pos, 3))
+    return problem
+
+
+def get_problem_bounded_mixed_fold() -> Problem:
+    """An increase and a decrease on one bounded fluent in the same action,
+    folded into one value with both bounds checked: `transfer` increases `x`
+    (of type `int[0, 4]`) by 3 and decreases it by 1 (net +2) and increases
+    `y`, `drain` decreases `x` by 2, and the goal is `y >= 3`. A third
+    `transfer` from `x = 4` would reach 6, so the plan drains first:
+    transfer, transfer, drain, transfer."""
+    problem = Problem("bounded_mixed_fold")
+    x = Fluent("x", IntType(0, 4))
+    y = Fluent("y", IntType())
+    problem.add_fluent(x, default_initial_value=0)
+    problem.add_fluent(y, default_initial_value=0)
+
+    transfer = InstantaneousAction("transfer")
+    transfer.add_increase_effect(x, 3)
+    transfer.add_decrease_effect(x, 1)
+    transfer.add_increase_effect(y, 1)
+    problem.add_action(transfer)
+
+    drain = InstantaneousAction("drain")
+    drain.add_decrease_effect(x, 2)
+    problem.add_action(drain)
+
+    problem.add_goal(GE(y, 3))
+    return problem
+
+
+def get_problem_bounded_assignment() -> Problem:
+    """A non-constant assignment to a bounded fluent nothing reads: `copy`
+    assigns `y` to `x` (of type `int[4, 5]`, initially 4) and sets `copied`,
+    `grow` increases `y` by 2, and the goal is `copied and y >= 8`. Only the
+    bound of `x` constrains `copy`, to `4 <= y <= 5`: grow, grow, copy, grow,
+    grow, where without it `copy` could come first. With compaction `x` is
+    dropped, since nothing reads it, but the bound on `y` survives as a
+    condition of `copy`.
+
+    Before `copy`, `grow` needs `y < 4`, so no state is a dead end:
+    `hmax_explicit` doesn't terminate on one here, since its relaxation
+    applies `grow`'s effect to every reachable value of `y`, which then grow
+    without end. `y` never decreases, so `dfs`, which doesn't deduplicate,
+    can't cycle either."""
+    problem = Problem("bounded_assignment")
+    x = Fluent("x", IntType(4, 5))
+    y = Fluent("y", IntType())
+    copied = Fluent("copied", BoolType())
+    problem.add_fluent(x, default_initial_value=4)
+    problem.add_fluent(y, default_initial_value=0)
+    problem.add_fluent(copied, default_initial_value=False)
+
+    copy = InstantaneousAction("copy")
+    copy.add_precondition(Not(copied))
+    copy.add_effect(x, y)
+    copy.add_effect(copied, True)
+    problem.add_action(copy)
+
+    grow = InstantaneousAction("grow")
+    grow.add_precondition(LT(y, 8))
+    grow.add_precondition(Or(copied, LT(y, 4)))
+    grow.add_increase_effect(y, 2)
+    problem.add_action(grow)
+
+    problem.add_goal(copied)
+    problem.add_goal(GE(y, 8))
+    return problem
+
+
+def get_problem_bounded_undefined_initial() -> Problem:
+    """A bounded fluent with no initial value: `x` (of type `int[5, 10]`) is
+    undefined until `set_x` assigns 5, then `bump` increases it by 5 (UP
+    rejects a constant increase outside the fluent's type), and the goal is
+    `x >= 8`. `UndefinedInitialNumericRemover` gives `x` an initial default
+    of 0, below its lower bound, which must not count as an initial state
+    violating it: set_x, bump."""
+    problem = Problem("bounded_undefined_initial")
+    x = Fluent("x", IntType(5, 10))
+    problem.add_fluent(x)
+
+    set_x = InstantaneousAction("set_x")
+    set_x.add_effect(x, 5)
+    problem.add_action(set_x)
+
+    bump = InstantaneousAction("bump")
+    bump.add_increase_effect(x, 5)
+    problem.add_action(bump)
+
+    problem.add_goal(GE(x, 8))
+    return problem
+
+
+def get_problem_bounded_initial_violation() -> Problem:
+    """An initial state already outside a bound: `c` (of type `int[0, 3]`)
+    starts at 5. UP checks a bound on every state, the initial one included,
+    so no plan exists, although `finish` alone reaches the goal."""
+    problem = Problem("bounded_initial_violation")
+    c = Fluent("c", IntType(0, 3))
+    done = Fluent("done", BoolType())
+    problem.add_fluent(c, default_initial_value=5)
+    problem.add_fluent(done, default_initial_value=False)
+
+    finish = InstantaneousAction("finish")
+    finish.add_effect(done, True)
+    problem.add_action(finish)
+
+    problem.add_goal(done)
+    return problem
+
+
+def get_problem_bounded_temporal(compression_safe: bool = False) -> Problem:
+    """A bound reached by durative start effects: three fills, each
+    increasing `level` (of type `int[0, 5]`) by 3 at start, and an `empty`
+    that sets it back to 0, so every fill after the first needs an `empty`
+    before it. The goal is that all three fills completed.
+
+    With `compression_safe`, every action is durative with numeric effects
+    only at start and constant bool effects at end (`fill_<i>` sets
+    `filled_<i>`), which is what `_compute_compression_safe_actions` accepts
+    for all of them: the problem is solved through `TimedToSequential`.
+    Otherwise a single `fill` counts completions with a numeric end effect,
+    which no compression accepts."""
+    problem = Problem(
+        "bounded_temporal_compression_safe" if compression_safe else "bounded_temporal"
+    )
+    level = Fluent("level", IntType(0, 5))
+    problem.add_fluent(level, default_initial_value=0)
+
+    empty = DurativeAction("empty")
+    empty.set_fixed_duration(1)
+    empty.add_condition(StartTiming(), GE(level, 1))
+    empty.add_effect(StartTiming(), level, 0)
+    problem.add_action(empty)
+
+    if compression_safe:
+        for i in range(3):
+            filled = Fluent(f"filled_{i}", BoolType())
+            problem.add_fluent(filled, default_initial_value=False)
+            fill = DurativeAction(f"fill_{i}")
+            fill.set_fixed_duration(2)
+            fill.add_condition(StartTiming(), Not(filled))
+            fill.add_increase_effect(StartTiming(), level, 3)
+            fill.add_effect(EndTiming(), filled, True)
+            problem.add_action(fill)
+            problem.add_goal(filled)
+    else:
+        fills = Fluent("fills", IntType())
+        problem.add_fluent(fills, default_initial_value=0)
+        fill = DurativeAction("fill")
+        fill.set_fixed_duration(2)
+        fill.add_condition(StartTiming(), LT(fills, 3))
+        fill.add_increase_effect(StartTiming(), level, 3)
+        fill.add_increase_effect(EndTiming(), fills, 1)
+        problem.add_action(fill)
+        problem.add_goal(GE(fills, 3))
+    return problem
+
+
+def get_problem_bounded_timed_effect(drainable: bool = True) -> Problem:
+    """A timed effect that can overflow a bound: `level` (of type
+    `int[0, 5]`) starts at 3 and a timed effect increases it by 3 at time 2,
+    and the goal is `done`, which `finish` sets. The timed event is
+    inapplicable unless the level is at most 2 by then, so with `drainable`
+    the only plans `drain` (a decrease by 2) before time 2; without it, no
+    plan exists."""
+    problem = Problem(
+        "bounded_timed_effect" if drainable else "bounded_timed_effect_undrainable"
+    )
+    level = Fluent("level", IntType(0, 5))
+    done = Fluent("done", BoolType())
+    problem.add_fluent(level, default_initial_value=3)
+    problem.add_fluent(done, default_initial_value=False)
+
+    if drainable:
+        drain = DurativeAction("drain")
+        drain.set_fixed_duration(1)
+        drain.add_condition(StartTiming(), GE(level, 3))
+        drain.add_decrease_effect(StartTiming(), level, 2)
+        problem.add_action(drain)
+
+    finish = DurativeAction("finish")
+    finish.set_fixed_duration(1)
+    finish.add_condition(StartTiming(), Not(done))
+    finish.add_effect(EndTiming(), done, True)
+    problem.add_action(finish)
+
+    problem.add_timed_effect(GlobalStartTiming(2), level, Plus(level, 3))
+    problem.add_goal(done)
     return problem

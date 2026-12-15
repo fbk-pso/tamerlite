@@ -33,7 +33,7 @@ from unified_planning.model import (
     Type,
 )
 from unified_planning.model import Object as UPObject
-from unified_planning.model.types import _UserType
+from unified_planning.model.types import _RealType, _UserType
 from unified_planning.model.walkers import ExpressionQuantifiersRemover, Nnf
 from unified_planning.model.walkers.identitydag import IdentityDagWalker
 from unified_planning.plans import (
@@ -468,10 +468,13 @@ class Encoder:
                 d: FluentDomain
                 if f.type.is_bool_type():
                     d = FluentDomain(FluentKind.BOOL)
-                elif f.type.is_int_type():
-                    d = FluentDomain(FluentKind.INT)
-                elif f.type.is_real_type():
-                    d = FluentDomain(FluentKind.REAL)
+                elif f.type.is_int_type() or f.type.is_real_type():
+                    numeric_type = cast(_RealType, f.type)
+                    d = FluentDomain(
+                        FluentKind.INT if f.type.is_int_type() else FluentKind.REAL,
+                        lower=numeric_type.lower_bound,
+                        upper=numeric_type.upper_bound,
+                    )
                 elif f.type.is_user_type():
                     d = FluentDomain(
                         FluentKind.OBJECT,
@@ -1587,9 +1590,11 @@ class Encoder:
     def _convert_conditions(
         self, conditions: list[FNode], definedness_conditions: list[FNode]
     ) -> Expression:
-        """The conjunction of `conditions` and of the `definedness_conditions`
-        returned by `_convert_effects`, converted. Only `conditions` is
-        normalized (see the module-level function `definedness_conditions`)."""
+        """The conjunction of `conditions` and of the event conditions
+        returned by `_convert_effects` (`definedness_conditions` and
+        `_bound_conditions`), converted, without repeating one already among
+        the normalized `conditions`. Only `conditions` is normalized (see the
+        module-level function `definedness_conditions`)."""
         em = self._problem.environment.expression_manager
         if len(definedness_conditions) == 0:
             return self._convert_expression(em.And(conditions))
@@ -1600,7 +1605,12 @@ class Encoder:
             parts = list(normalized.args)
         else:
             parts = [normalized]
-        return self._converter.convert(em.And(parts + definedness_conditions))
+        # A condition already among the normalized ones (a bound condition
+        # that repeats a guard precondition) would give the delete-relaxation
+        # heuristics a second, separately costed condition for the same fact.
+        present = set(parts)
+        extra = [c for c in definedness_conditions if c not in present]
+        return self._converter.convert(em.And(parts + extra))
 
     def _convert_effects(
         self, effects: list["up.model.Effect"]
@@ -1612,7 +1622,9 @@ class Encoder:
         a value whose target compaction dropped, and a bool assignment value
         that folding discards. Every value is evaluated when the event fires,
         so an undefined one makes the event inapplicable even when it isn't
-        the one assigned."""
+        the one assigned. They also include the `_bound_conditions` of every
+        value assigned to a fluent of a bounded type, whether or not its
+        target is kept."""
         env = self._problem.environment
         em = env.expression_manager
         fluent_to_effects: dict[FNode, list[list[FNode]]] = {}
@@ -1697,6 +1709,16 @@ class Encoder:
             normalized = self._normalize_expression(value)
             value_definedness = list(definedness_conditions(normalized))
             effect_definedness.update(dict.fromkeys(value_definedness))
+            # Kept whether or not compaction keeps the target: the effect
+            # itself doesn't enforce them, and as event conditions they are
+            # read by both relevance analyses (`_action_read_fluents`).
+            event_conditions.update(
+                dict.fromkeys(
+                    self._bound_conditions(
+                        fluent, normalized, inc_effects, dec_effects, assign_effects
+                    )
+                )
+            )
             tl_fluent = self.fluent_ids.get(self._convert_fluent(fluent))
             if tl_fluent is None:
                 # Compaction dropped this fluent as irrelevant: nothing reads
@@ -1711,6 +1733,75 @@ class Encoder:
             )
 
         return converted_effects, list(event_conditions), list(effect_definedness)
+
+    def _bound_conditions(
+        self,
+        fluent: FNode,
+        value: FNode,
+        inc_effects: list[FNode],
+        dec_effects: list[FNode],
+        assign_effects: list[FNode],
+    ) -> list[FNode]:
+        """The conditions, on the state before the event, under which
+        assigning the normalized `value` to `fluent` leaves it within the
+        bounds of its type (`IntType(l, u)`/`RealType(l, u)`): `l <= value`
+        and `value <= u`, normalized, without those that normalize to True.
+        For a constant increase `c` the upper side is stated on the fluent,
+        `f <= u - c`, and for a constant decrease the lower one, `l + c <= f`.
+        UP checks a bound as a state invariant, on every state, and the only
+        way to leave one is an effect on the bounded fluent, so checking every
+        effect's value suffices. The initial state is checked by the engine,
+        before compilation (`_initial_values_violate_bounds`).
+
+        A side that every reachable state already satisfies is left out: that
+        every defined value is within bounds is an invariant (each write is
+        checked here, the initial state by the engine), so `f + c` with
+        constant increases `c >= 0` can't go below the lower bound, nor `f - c`
+        above the upper one. An undefined initial value, which
+        `UndefinedInitialNumericRemover` replaces with a default that can lie
+        outside the bounds (0, when no action assigns the fluent a constant),
+        doesn't break it: the remover makes every increase and decrease of
+        such a fluent require its value to be defined."""
+        fluent_type = fluent.fluent().type
+        if not (fluent_type.is_int_type() or fluent_type.is_real_type()):
+            return []
+        lower = cast(_RealType, fluent_type).lower_bound
+        upper = cast(_RealType, fluent_type).upper_bound
+        if lower is None and upper is None:
+            return []
+
+        def constant_sum(values: list[FNode]) -> Fraction | int | None:
+            """The sum of `values` if each is a non-negative constant."""
+            total: Fraction | int = 0
+            for v in values:
+                n = self._normalize_expression(v)
+                if not (n.is_int_constant() or n.is_real_constant()):
+                    return None
+                if n.constant_value() < 0:
+                    return None
+                total += n.constant_value()
+            return total
+
+        em = self._problem.environment.expression_manager
+        conditions = []
+        inc = None if assign_effects or dec_effects else constant_sum(inc_effects)
+        dec = None if assign_effects or inc_effects else constant_sum(dec_effects)
+        if inc is not None:
+            # Stated on the fluent itself, `f <= u - c`, the shape of a guard
+            # precondition the action may already have, which
+            # `_convert_conditions` then doesn't repeat.
+            if upper is not None:
+                conditions.append(em.LE(fluent, upper - inc))
+        elif dec is not None:
+            if lower is not None:
+                conditions.append(em.LE(lower + dec, fluent))
+        else:
+            if lower is not None:
+                conditions.append(em.LE(lower, value))
+            if upper is not None:
+                conditions.append(em.LE(value, upper))
+        normalized = [self._normalize_expression(c) for c in conditions]
+        return [c for c in normalized if not c.is_true()]
 
     def _build_events(self, considered_actions: list[Action] | None = None) -> None:
         """Sets `_events`/`_effect_definedness` (and, when unrestricted,
