@@ -140,6 +140,13 @@ def _build_problems():
         problems_generator.get_problem_timed_unread_division_by_zero(),
         problems_generator.get_problem_undefined_unread_effect(),
         problems_generator.get_problem_undefined_discarded_bool_effect(),
+        problems_generator.get_problem_bounded_counter(),
+        problems_generator.get_problem_bounded_battery(),
+        problems_generator.get_problem_bounded_mixed_fold(),
+        problems_generator.get_problem_bounded_assignment(),
+        problems_generator.get_problem_bounded_temporal(),
+        problems_generator.get_problem_bounded_temporal(compression_safe=True),
+        problems_generator.get_problem_bounded_timed_effect(),
     ]
 
     up_example_problems = list(
@@ -436,6 +443,28 @@ PERFORMANCE_PRUNES: list[
         "if_reals_condition_effect_pizza",
         lambda c: c.search in {"bfs", "ehc"},
         "uninformed search explores the whole state space",
+    ),
+    (
+        (
+            "counter",
+            "counter_to_50",
+            "interpreted_functions_in_conditions",
+            "interpreted_functions_in_boolean_assignment",
+        ),
+        lambda c: c.heuristic == "hmax_explicit",
+        "hmax_explicit enumerates values forever on a dead end these bounded "
+        "counters can reach: its relaxation applies an increase to every "
+        "reachable value",
+    ),
+    (
+        (
+            "temporal_counter",
+            "IF_in_conditions_complex_1",
+            "go_home_with_rain_and_interpreted_functions",
+            "interpreted_functions_in_boolean_assignment",
+        ),
+        lambda c: c.search == "dfs",
+        "dfs, which doesn't deduplicate, descends a cycle until memory runs out",
     ),
     (
         "if_numeric_symmetry_retained",
@@ -4465,30 +4494,27 @@ def test_interpreted_functions_problem_not_picklable():
     assert restored.function is None
 
 
-def test_interpreted_functions_bounded_types_examples_excluded():
-    """8 of UP's 13 bundled interpreted-function examples require
-    `BOUNDED_TYPES`, which `TamerLite.supported_kind` doesn't declare at all
-    -- a pre-existing gap unrelated to interpreted-function support (see
-    `problems_generator.py`'s comment above the local `get_problem_if_*`
-    builders). Pin the exact excluded set so this list visibly shrinks --
-    rather than silently changing size -- if `BOUNDED_TYPES` support ever
-    lands."""
-    examples_module = unified_planning.test.examples.interpreted_functions_examples
-    examples = examples_module.get_example_problems()
+def test_bounded_types_examples_supported():
+    """`BOUNDED_TYPES` is supported, so every UP example that sets it is
+    supported unless something else rules it out: continuous effects
+    (`robot_continuous`, `robot_conditional_effects`,
+    `robot_non_linear_continuous_1`) or scheduling (`sched:*`). Pinned so a
+    change to either set is visible."""
+    examples = unified_planning.test.examples.get_example_problems()
     excluded = {
         name
         for name, test_case in examples.items()
-        if not tamerlite.engine.TamerLite.supports(test_case.problem.kind)
+        if test_case.problem.kind.has_bounded_types()
+        and not tamerlite.engine.TamerLite.supports(test_case.problem.kind)
     }
     assert excluded == {
-        "IF_in_conditions_complex_1",
-        "go_home_with_rain_and_interpreted_functions",
-        "interpreted_functions_in_conditions",
-        "interpreted_functions_in_conditions_always_impossible",
-        "interpreted_functions_in_durative_conditions",
-        "interpreted_functions_in_boolean_assignment",
-        "interpreted_functions_in_numeric_assignment",
-        "interpreted_functions_in_durative_start_effects",
+        "robot_continuous",
+        "robot_conditional_effects",
+        "robot_non_linear_continuous_1",
+        "sched:basic",
+        "sched:resource_set",
+        "sched:optional_activities_effects",
+        "sched:jobshop-ft06-operators",
     }
 
 
@@ -5812,3 +5838,206 @@ def test_long_path_is_freed_without_recursion():
     result = outcome["result"]
     assert result.status == ResultStatus.SOLVED_SATISFICING
     assert len(result.plan.actions) == n
+
+
+def _plan_action_names(plan) -> list[str]:
+    if isinstance(plan, SequentialPlan):
+        return [ai.action.name for ai in plan.actions]
+    return [ai.action.name for _, ai, _ in plan.timed_actions]
+
+
+@pytest.mark.parametrize("disable_rustamer", [True, False])
+@pytest.mark.parametrize(
+    "problem_factory,required_action",
+    [
+        (problems_generator.get_problem_bounded_counter, "reset"),
+        (problems_generator.get_problem_bounded_battery, "charge"),
+        (problems_generator.get_problem_bounded_mixed_fold, "drain"),
+        (problems_generator.get_problem_bounded_timed_effect, "drain"),
+    ],
+    ids=["counter", "battery", "mixed_fold", "timed_effect"],
+)
+def test_bounded_types_constrain_plans(
+    disable_rustamer, problem_factory, required_action
+):
+    """Only a bound makes `required_action` necessary in each problem (see
+    their docstrings), so a plan without it would leave the bound. The
+    sequential validator checks bounds itself; the timed one doesn't, which
+    is why the action is asserted too."""
+    reload_tamerlite(disable_rustamer)
+    problem = problem_factory()
+    assert tamerlite.engine.TamerLite.supports(problem.kind)
+    with OneshotPlanner(name="tamerlite") as planner:
+        res = planner.solve(problem, timeout=60)
+    assert res.status == ResultStatus.SOLVED_SATISFICING
+    assert required_action in _plan_action_names(res.plan)
+    with PlanValidator(problem_kind=problem.kind, plan_kind=res.plan.kind) as v:
+        assert v.validate(problem, res.plan)
+
+
+@pytest.mark.parametrize("disable_rustamer", [True, False])
+def test_unbounded_counter_needs_no_reset(disable_rustamer):
+    """The control for `test_bounded_types_constrain_plans`' counter: with
+    `c` unbounded, five `add`s reach the goal and nothing resets."""
+    reload_tamerlite(disable_rustamer)
+    problem = problems_generator.get_problem_bounded_counter(bounded=False)
+    assert not problem.kind.has_bounded_types()
+    with OneshotPlanner(name="tamerlite") as planner:
+        res = planner.solve(problem, timeout=60)
+    assert _plan_action_names(res.plan) == ["add"] * 5
+
+
+@pytest.mark.parametrize("disable_rustamer", [True, False])
+@pytest.mark.parametrize("compression_safe", [False, True])
+def test_bounded_types_temporal(disable_rustamer, compression_safe):
+    """Bounds hold along a temporal plan, also through the compression and
+    `TimedToSequential` path (`compression_safe`). UP's timed validator
+    doesn't check bounds, so `level` is replayed here: every fill raises it by
+    3 at its start and every `empty` resets it, so it must stay within
+    `[0, 5]` at every start, in time order."""
+    reload_tamerlite(disable_rustamer)
+    problem = problems_generator.get_problem_bounded_temporal(compression_safe)
+    with OneshotPlanner(name="tamerlite") as planner:
+        res = planner.solve(problem, timeout=60)
+    assert res.status == ResultStatus.SOLVED_SATISFICING
+    with PlanValidator(problem_kind=problem.kind, plan_kind=res.plan.kind) as v:
+        assert v.validate(problem, res.plan)
+    level = 0
+    for _, ai, _ in sorted(res.plan.timed_actions, key=lambda t: t[0]):
+        level = 0 if ai.action.name == "empty" else level + 3
+        assert 0 <= level <= 5
+    assert _plan_action_names(res.plan).count("empty") == 2
+
+
+@pytest.mark.parametrize("disable_rustamer", [True, False])
+def test_bounded_timed_effect_overflow_is_unsolvable(disable_rustamer):
+    """A timed effect that always leaves a bound makes its timed event
+    inapplicable, and since the timed action must fire every event, no plan
+    exists."""
+    reload_tamerlite(disable_rustamer)
+    problem = problems_generator.get_problem_bounded_timed_effect(drainable=False)
+    with OneshotPlanner(name="tamerlite") as planner:
+        res = planner.solve(problem, timeout=60)
+    assert res.plan is None
+    assert res.status in (
+        ResultStatus.UNSOLVABLE_INCOMPLETELY,
+        ResultStatus.UNSOLVABLE_PROVEN,
+    )
+
+
+@pytest.mark.parametrize("disable_rustamer", [True, False])
+@pytest.mark.parametrize(
+    "problem_factory",
+    [
+        problems_generator.get_problem_bounded_counter,
+        problems_generator.get_problem_bounded_assignment,
+    ],
+    ids=["counter", "assignment"],
+)
+def test_bounded_types_relevant_equality_parity(disable_rustamer, problem_factory):
+    """A bounded fluent nothing else reads still constrains the plan with
+    compaction on: `c` in the counter is kept because its own bound reads it,
+    and `x` in the assignment problem is dropped while the bound on the value
+    `y` it is assigned stays on `copy`. Either way the result is the one
+    without compaction."""
+    reload_tamerlite(disable_rustamer)
+    results = []
+    for relevant_equality in [True, False]:
+        search = tamerlite.SearchParams(relevant_equality=relevant_equality)
+        with OneshotPlanner(name="tamerlite", params={"search": search}) as planner:
+            res = planner.solve(problem_factory(), timeout=60)
+        assert res.status == ResultStatus.SOLVED_SATISFICING
+        results.append(res)
+    assert _plan_action_names(results[0].plan) == _plan_action_names(results[1].plan)
+    assert (
+        results[0].metrics["expanded_states"] == results[1].metrics["expanded_states"]
+    )
+
+
+@pytest.mark.parametrize("disable_rustamer", [True, False])
+def test_bounded_initial_violation_is_proven_unsolvable(disable_rustamer):
+    """An initial value outside its fluent's bound leaves no valid state to
+    start from: `UNSOLVABLE_PROVEN` without expanding anything, oneshot and
+    anytime."""
+    reload_tamerlite(disable_rustamer)
+    problem = problems_generator.get_problem_bounded_initial_violation()
+    with OneshotPlanner(name="tamerlite") as planner:
+        res = planner.solve(problem, timeout=60)
+    assert res.status == ResultStatus.UNSOLVABLE_PROVEN
+    assert res.metrics["expanded_states"] == "0"
+    with AnytimePlanner(name="tamerlite") as planner:
+        results = list(planner.get_solutions(problem, timeout=60))
+    assert [r.status for r in results] == [ResultStatus.UNSOLVABLE_PROVEN]
+
+
+@pytest.mark.parametrize("disable_rustamer", [True, False])
+def test_bounded_undefined_initial_value_is_not_a_violation(disable_rustamer):
+    """An undefined initial value has no value to violate a bound, although
+    `UndefinedInitialNumericRemover` replaces it with a default (0) below the
+    lower bound: `set_x` defines it, then `bump` raises it.
+
+    Not validated: UP's sequential simulator counts an undefined bounded
+    fluent as violating its bound in the initial state, so it rejects every
+    plan of this problem."""
+    reload_tamerlite(disable_rustamer)
+    problem = problems_generator.get_problem_bounded_undefined_initial()
+    assert problem.kind.has_undefined_initial_numeric()
+    with OneshotPlanner(name="tamerlite") as planner:
+        res = planner.solve(problem, timeout=60)
+    assert res.status == ResultStatus.SOLVED_SATISFICING
+    assert _plan_action_names(res.plan) == ["set_x", "bump"]
+
+
+def test_bound_conditions_skip_implied_sides():
+    """`Encoder._bound_conditions` leaves out a side every reachable state
+    already satisfies: a constant non-negative increase only needs the upper
+    bound and a decrease only the lower one, both stated on the fluent, while
+    a folded increase and decrease or a non-constant assignment needs both. A
+    constant assignment UP accepts is within the type already, and an
+    unbounded fluent has no bound."""
+    problem = Problem("bound_conditions")
+    c = Fluent("c", IntType(0, 10))
+    g = Fluent("g", IntType())
+    problem.add_fluent(c, default_initial_value=0)
+    problem.add_fluent(g, default_initial_value=0)
+    expected: dict[str, int] = {}
+
+    def add(name: str, n_conditions: int, *effects) -> None:
+        a = InstantaneousAction(name)
+        for kind, fluent, value in effects:
+            getattr(a, kind)(fluent, value)
+        problem.add_action(a)
+        expected[name] = n_conditions
+
+    add("inc", 1, ("add_increase_effect", c, 2))
+    add("dec", 1, ("add_decrease_effect", c, 2))
+    add("mixed", 2, ("add_increase_effect", c, 3), ("add_decrease_effect", c, 1))
+    add("copy", 2, ("add_effect", c, g))
+    add("constant", 0, ("add_effect", c, 4))
+    add("unbounded", 0, ("add_increase_effect", g, 1))
+    problem.add_goal(GE(g, 1))
+
+    lifted_problem, ground_problem, map_back_action_instance = (
+        testing_utils.compile_problem(problem)
+    )
+    encoder = Encoder(
+        ground_problem,
+        lifted_problem,
+        map_back_action_instance,
+        symmetry_breaking=False,
+        compression_safe_actions=False,
+        relevance_analysis=False,
+    )
+    for name, n_conditions in expected.items():
+        action = ground_problem.action(name)
+        _, conditions, _ = encoder._convert_effects(list(action.effects))
+        assert len(conditions) == n_conditions, (name, [str(c) for c in conditions])
+    _, inc_conditions, _ = encoder._convert_effects(
+        list(ground_problem.action("inc").effects)
+    )
+    _, dec_conditions, _ = encoder._convert_effects(
+        list(ground_problem.action("dec").effects)
+    )
+    # Stated on the fluent, the shape of a guard precondition.
+    assert [str(c) for c in inc_conditions] == ["(c <= 8)"]
+    assert [str(c) for c in dec_conditions] == ["(2 <= c)"]
