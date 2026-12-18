@@ -107,7 +107,7 @@ Before your first contribution can be merged, you must sign the
 
 - [CLA text](https://gist.github.com/alvalentini/a8c5e371be4e7e43b79035c67dc2a1ac)
 
-TamerLite itself is released under the [GPL-3.0](LICENSE); the CLA
+TamerLite itself is released under the [GPL-3.0-or-later](LICENSE); the CLA
 defines the licence terms under which you grant FBK the right to use
 your contributions across all `fbk-pso` open-source projects.
 On your first PR, the [cla-assistant](https://cla-assistant.io/) bot
