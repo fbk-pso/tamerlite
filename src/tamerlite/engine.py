@@ -83,7 +83,7 @@ credits = up.engines.Credits(
     "FBK PSO Unit",
     "pso-tools@fbk.eu",
     "https://github.com/fbk-pso/tamerlite",
-    "GPLv3",
+    "GPLv3+",
     "Heuristic search-based temporal planner.",
     "Heuristic search-based temporal planner designed to address planning "
     "problems with rich temporal dynamics.",
