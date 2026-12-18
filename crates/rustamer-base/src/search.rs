@@ -25,7 +25,7 @@ use std::time::Instant;
 use std::{collections::BinaryHeap, vec::Vec};
 
 use fastbloom::BloomFilter;
-use foldhash::fast::{FixedState, RandomState};
+use foldhash::fast::FixedState;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::hash::BuildHasher;
 
@@ -570,7 +570,7 @@ impl<S: SearchSpaceTrait> DedupStore<Rc<State>> for VisitedStates<'_, S> {
 struct BloomDedup {
     policy: DedupPolicy,
     timed_action: Option<Action>,
-    filter: Option<BloomFilter<RandomState>>,
+    filter: Option<BloomFilter<FixedState>>,
 }
 
 impl BloomDedup {
@@ -581,9 +581,13 @@ impl BloomDedup {
         // A Bloom filter can't keep a `makespan` per key, so it dedups only
         // the states `DedupPolicy::rule` dedups by equality -- none under
         // `DedupPolicy::Dominance`, where the filter isn't allocated at all.
+        // The hasher has a fixed seed, so the false positives -- and hence
+        // which states a bounded search prunes -- are the same on every run.
+        // The false-positive rate depends only on the filter's size and
+        // probe count, not on the seed.
         let filter = (policy != DedupPolicy::Dominance).then(|| {
             BloomFilter::with_false_pos(BLOOM_FP_RATE)
-                .hasher(RandomState::default())
+                .hasher(FixedState::default())
                 .expected_items(BLOOM_ITEMS)
         });
         Self {
