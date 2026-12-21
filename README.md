@@ -174,7 +174,8 @@ TamerLite is based on the following research paper:
 
 ## License
 
-TamerLite is released under the GNU General Public License v3.0 (GPL-3.0).
+TamerLite is released under the GNU General Public License, version 3 or
+(at your option) any later version (GPL-3.0-or-later).
 See the [LICENSE](LICENSE) file for full details.
 
 ## Contributing
