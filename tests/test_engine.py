@@ -26,6 +26,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Callable
 from fractions import Fraction
 from functools import partial
+from types import SimpleNamespace
 from typing import Any, NamedTuple, cast
 
 import pytest
@@ -1384,6 +1385,94 @@ def test_memory_bounded_weak_equality_matches_unbounded(problem):
                 results.append(res)
 
     check_metrics_equality(results)
+
+
+def _plan_steps(plan) -> list[str]:
+    return [f"{start} {ai} {duration}" for start, ai, duration in plan.timed_actions]
+
+
+@pytest.mark.parametrize(
+    "search_kind,num_blocks", [("wastar", 2), ("astar", 1)], ids=["wastar", "astar"]
+)
+def test_memory_bounded_false_positives_agree_across_backends(
+    search_kind, num_blocks, monkeypatch, data_regression
+):
+    """A Bloom filter of one or two 512-bit blocks makes false positives
+    frequent even on a small problem, and both cores must prune the same
+    states anyway: their filters are the same design, bit for bit
+    (`bloom.py`/`bloom.rs`). Each backend runs twice, so a randomly seeded
+    hasher would fail here too; the pinned metrics and plan catch a change
+    of the bits themselves, e.g. from a dependency upgrade. The last check
+    shows the false positives are real: the default filter runs differently."""
+    problem = problems_generator.get_problem_logistics(2, 2, 4, 2)
+
+    def solve() -> PlanGenerationResult:
+        search = tamerlite.SearchParams(
+            search=search_kind, incomplete_memory_bounded_search=True
+        )
+        with OneshotPlanner(name="tamerlite", params={"search": search}) as planner:
+            res: PlanGenerationResult = planner.solve(problem, timeout=None)
+        assert res.status == ResultStatus.SOLVED_SATISFICING
+        with PlanValidator(problem_kind=problem.kind) as validator:
+            assert validator.validate(problem, res.plan)
+        return res
+
+    monkeypatch.setenv("TAMERLITE_BLOOM_BLOCKS", str(num_blocks))
+    results: list[PlanGenerationResult] = []
+    for disable_rustamer in [True, False]:
+        reload_tamerlite(disable_rustamer)
+        results.extend(solve() for _ in range(2))
+    check_metrics_equality(results)
+    plans = {tuple(_plan_steps(res.plan)) for res in results}
+    assert len(plans) == 1
+    metrics = dict(results[0].metrics or {})
+    data_regression.check({**metrics, "plan": list(plans.pop())})
+
+    monkeypatch.delenv("TAMERLITE_BLOOM_BLOCKS")
+    assert solve().metrics != metrics
+
+
+@pytest.mark.parametrize("disable_rustamer", [True, False])
+@pytest.mark.parametrize("value", ["0", "-1", "many"])
+def test_bloom_blocks_override_must_be_positive(disable_rustamer, value, monkeypatch):
+    reload_tamerlite(disable_rustamer)
+    monkeypatch.setenv("TAMERLITE_BLOOM_BLOCKS", value)
+    search = tamerlite.SearchParams(
+        search="wastar", incomplete_memory_bounded_search=True
+    )
+    with (
+        OneshotPlanner(name="tamerlite", params={"search": search}) as planner,
+        pytest.raises(ValueError, match="TAMERLITE_BLOOM_BLOCKS"),
+    ):
+        planner.solve(problems_generator.get_problem_numeric(), timeout=None)
+
+
+def test_bloom_key_and_bits_are_pinned():
+    """Pins the Python core's half of the shared Bloom filter design
+    (`bloom.py`): the canonical key, the block and the bits it sets. The Rust
+    half is pinned against it by
+    `test_memory_bounded_false_positives_agree_across_backends`."""
+    from tamerlite.core import bloom
+    from tamerlite.core.search_space import Action, Object, ObjectNode, State
+
+    state = cast(
+        State,
+        SimpleNamespace(
+            assignments=[False, 7, Fraction(-3, 4), ObjectNode(Object(2)), Fraction(4)],
+            todo={Action(5): (1, 0), Action(1): (2, 3)},
+        ),
+    )
+    key = bloom.state_key(state)
+    assert key == b"0|7|-3/4|2|4#1:2,5:1"
+
+    f = bloom.BlockedBloomFilter(bloom.NUM_BLOCKS)
+    assert f.insert(b"0|7|-3/4|2#1:2,5:1")
+    assert not f.insert(b"0|7|-3/4|2#1:2,5:1")
+    block = f._bits[445615 * 64 : 445616 * 64]
+    set_bits = [i for i in range(512) if block[i // 8] >> (i % 8) & 1]
+    assert set_bits == [28, 52, 56, 90, 155, 163, 167, 289, 321, 375, 376, 403]
+    # Nothing outside that block.
+    assert f._bits.count(0) == len(f._bits) - sum(1 for b in block if b)
 
 
 @pytest.mark.parametrize(

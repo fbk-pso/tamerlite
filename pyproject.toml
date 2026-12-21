@@ -12,7 +12,6 @@ authors = [
 urls = { "Homepage" = "https://github.com/fbk-pso/tamerlite" }
 dependencies = [
     "min-max-heap>=1.0",
-    "bloom-filter2>=2.0",
     "cachetools>=5.0"
 ]
 classifiers = [
@@ -84,5 +83,5 @@ warn_unused_configs = true
 no_implicit_optional = true
 
 [[tool.mypy.overrides]]
-module = ["min_max_heap", "bloom_filter2"]
+module = ["min_max_heap"]
 ignore_missing_imports = true

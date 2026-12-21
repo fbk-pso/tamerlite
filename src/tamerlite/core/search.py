@@ -25,12 +25,12 @@ from enum import Enum, auto
 from fractions import Fraction
 from typing import Any, Generic, Protocol, TypeVar
 
-from bloom_filter2 import BloomFilter
 from min_max_heap import MinMaxHeap
 
+from tamerlite.core.bloom import BlockedBloomFilter, num_blocks, state_key
 from tamerlite.core.heuristics import Heuristic
 from tamerlite.core.novelty import NumericNovelty
-from tamerlite.core.search_space import Action, ObjectNode, SearchSpaceABC, State
+from tamerlite.core.search_space import Action, SearchSpaceABC, State
 
 logger = logging.getLogger(__name__)
 
@@ -357,27 +357,6 @@ class VisitedStates:
         self._makespans.clear()
 
 
-def _bloom_key(state: State) -> bytes:
-    key = []
-    for v in state.assignments:
-        if isinstance(v, bool):
-            key.append(f"{int(v)}")
-        elif isinstance(v, int):
-            key.append(f"{v}")
-        elif isinstance(v, Fraction):
-            # An integral `Fraction` must key like the equal `int`: `==`
-            # (used by the non-memory-bounded dedup) already treats them
-            # as one state, and the Rust core stores them as one value.
-            if v.denominator == 1:
-                key.append(f"{v.numerator}")
-            else:
-                key.append(f"{v.numerator}/{v.denominator}")
-        elif isinstance(v, ObjectNode):
-            key.append(f"{v.object}")
-    todo = ",".join(f"{a.idx}:{i}" for a, (i, _) in sorted(state.todo.items()))
-    return f"{'|'.join(key)}#{todo}".encode()
-
-
 class _BloomDedup:
     """Bloom-filter-backed dedup keyed on the same equivalence as
     `WeakEqState` (`state.assignments` plus each in-progress durative action's
@@ -387,16 +366,14 @@ class _BloomDedup:
     `VisitedStates`; the two are not interchangeable. It can't keep a
     `makespan` per key, so it dedups only the states `DedupPolicy.rule`
     dedups by equality -- none under `DedupPolicy.DOMINANCE`, where it
-    doesn't allocate the filter at all."""
-
-    BLOOM_ITEMS = 20_000_000
-    BLOOM_FP_RATE = 1e-4
+    doesn't allocate the filter at all. The filter (`bloom.py`) is the Rust
+    core's, bit for bit, so a false positive prunes the same state in both."""
 
     def __init__(self, ss: SearchSpaceABC, weak_equality: bool) -> None:
         self._policy = DedupPolicy.of(ss, weak_equality)
         self._timed_action = ss.timed_action
-        self._filter: BloomFilter | None = (
-            BloomFilter(max_elements=self.BLOOM_ITEMS, error_rate=self.BLOOM_FP_RATE)
+        self._filter: BlockedBloomFilter | None = (
+            BlockedBloomFilter(num_blocks())
             if self._policy is not DedupPolicy.DOMINANCE
             else None
         )
@@ -407,11 +384,7 @@ class _BloomDedup:
             or self._policy.rule(state, self._timed_action) is not DedupRule.EQUAL
         ):
             return True
-        key = _bloom_key(state)
-        if key in self._filter:
-            return False
-        self._filter.add(key)
-        return True
+        return self._filter.insert(state_key(state))
 
 
 def _basic_search(

@@ -79,14 +79,6 @@ wheels = [
 ]
 
 [[package]]
-name = "bloom-filter2"
-version = "2.0.0"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/52/d7/871408c1c1230af64eb00e2064f6e8a065ae652f17f010b3f4f102e5fbac/bloom_filter2-2.0.0-py3-none-any.whl", hash = "sha256:f9d3a3a44ae917ab9c13f71b542ac88b863f0cf4e64afbca48777cf0d5310c93", size = 6755, upload-time = "2021-05-05T21:20:39.197Z" },
-]
-
-[[package]]
 name = "cachetools"
 version = "7.3.6"
 source = { registry = "https://pypi.org/simple" }
@@ -1149,7 +1141,6 @@ name = "tamerlite"
 version = "0.1.1"
 source = { editable = "." }
 dependencies = [
-    { name = "bloom-filter2" },
     { name = "cachetools" },
     { name = "min-max-heap" },
 ]
@@ -1174,7 +1165,6 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bloom-filter2", specifier = ">=2.0" },
     { name = "cachetools", specifier = ">=5.0" },
     { name = "min-max-heap", specifier = ">=1.0" },
     { name = "rustamer", marker = "extra == 'rust'", editable = "crates/rustamer" },

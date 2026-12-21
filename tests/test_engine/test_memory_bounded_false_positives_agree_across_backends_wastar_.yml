@@ -1,0 +1,18 @@
+expanded_states: '149'
+goal_depth: '23'
+plan:
+- 0 load_at_depot(r0, plt0, p3) None
+- 0 load_at_depot(r1, plt1, p3) None
+- 1/100 move(r0, p3, p1) None
+- 1/100 move(r1, p3, p0) None
+- 1/50 make_treatment(r0, plt0, p1, t1) 20
+- 1/50 make_treatment(r1, plt1, p0, t0) 20
+- 1003/100 load(r0, plt0, p1, t1) None
+- 1003/100 load(r1, plt1, p0, t0) None
+- 251/25 move(r0, p1, p0) None
+- 251/25 move(r1, p0, p1) None
+- 2003/100 make_treatment(r0, plt0, p0, t0) 20
+- 2003/100 make_treatment(r1, plt1, p1, t1) 20
+- 751/25 load(r0, plt0, p0, t0) None
+- 751/25 load(r1, plt1, p1, t1) None
+- 601/20 move(r0, p0, p1) None

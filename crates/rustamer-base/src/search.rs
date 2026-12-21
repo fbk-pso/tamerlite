@@ -24,14 +24,12 @@ use std::rc::Rc;
 use std::time::Instant;
 use std::{collections::BinaryHeap, vec::Vec};
 
-use fastbloom::BloomFilter;
-use foldhash::fast::{FixedState, RandomState};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
-use std::hash::BuildHasher;
 
 use pyo3::exceptions::{PyException, PyTimeoutError};
 use pyo3::prelude::*;
 
+use super::bloom::{num_blocks, write_state_key, BlockedBloomFilter};
 use super::heuristics::*;
 use super::novelty::NumericNovelty;
 use super::search_space::*;
@@ -445,7 +443,7 @@ pub fn weak_eq(state1: &State, state2: &State) -> bool {
 }
 
 /// The visited-state dedup store of the priority-search driver: a
-/// `VisitedStates` (`wastar_search`, `novbfs_search`) or a lossy `BloomFilter`
+/// `VisitedStates` (`wastar_search`, `novbfs_search`) or a lossy `BloomDedup`
 /// (`wastar_search_memory_bounded`, `novbfs_search_memory_bounded`),
 /// keyed on the same equivalence as
 /// `WeakEqState` (`assignments` plus each `todo` action's event index).
@@ -570,27 +568,32 @@ impl<S: SearchSpaceTrait> DedupStore<Rc<State>> for VisitedStates<'_, S> {
 struct BloomDedup {
     policy: DedupPolicy,
     timed_action: Option<Action>,
-    filter: Option<BloomFilter<RandomState>>,
+    filter: Option<BlockedBloomFilter>,
+    /// Scratch buffers for `write_state_key`, reused across insertions.
+    key: Vec<u8>,
+    todo: Vec<(usize, usize)>,
 }
 
 impl BloomDedup {
-    fn new<S: SearchSpaceTrait>(ss: &S, weak_equality: bool) -> Self {
-        const BLOOM_ITEMS: usize = 20_000_000;
-        const BLOOM_FP_RATE: f64 = 1e-4;
+    fn new<S: SearchSpaceTrait>(ss: &S, weak_equality: bool) -> PyResult<Self> {
         let policy = DedupPolicy::new(ss, weak_equality);
         // A Bloom filter can't keep a `makespan` per key, so it dedups only
         // the states `DedupPolicy::rule` dedups by equality -- none under
         // `DedupPolicy::Dominance`, where the filter isn't allocated at all.
-        let filter = (policy != DedupPolicy::Dominance).then(|| {
-            BloomFilter::with_false_pos(BLOOM_FP_RATE)
-                .hasher(RandomState::default())
-                .expected_items(BLOOM_ITEMS)
-        });
-        Self {
+        // The filter (`bloom.rs`) is the Python core's, bit for bit, so a
+        // false positive prunes the same state in both.
+        let filter = if policy != DedupPolicy::Dominance {
+            Some(BlockedBloomFilter::new(num_blocks()?))
+        } else {
+            None
+        };
+        Ok(Self {
             policy,
             timed_action: ss.timed_action(),
             filter,
-        }
+            key: Vec::new(),
+            todo: Vec::new(),
+        })
     }
 }
 
@@ -601,20 +604,9 @@ impl DedupStore<State> for BloomDedup {
         }
         match &mut self.filter {
             None => true,
-            // `BloomFilter::insert` returns "may have been previously
-            // present" -- the opposite polarity of `HashSet::insert`.
             Some(filter) => {
-                // Order-independent digest of `todo`: hash each entry on its
-                // own and combine with a commutative `wrapping_add`, so
-                // `FxHashMap`'s iteration order doesn't matter -- no
-                // allocation, no sort. Map keys are unique, so no entry can
-                // cancel another out the way it could under a set-style
-                // XOR. The extra collisions this admits are well below the
-                // filter's own false-positive rate.
-                let todo_digest = s.todo.iter().fold(0u64, |acc, (a, (idx, _))| {
-                    acc.wrapping_add(FixedState::default().hash_one((a, idx)))
-                });
-                !filter.insert(&(&s.assignments, todo_digest))
+                write_state_key(s, &mut self.key, &mut self.todo);
+                filter.insert(&self.key)
             }
         }
     }
@@ -1084,7 +1076,7 @@ pub fn wastar_search_memory_bounded<H: HeuristicTrait, S: SearchSpaceTrait>(
     let mut strategy = WAStarStrategy::<State>::new(weight);
     let mut open: BoundedPriorityQueue<PrioritizedItem<State>> =
         BoundedPriorityQueue::with_bound(QUEUE_BOUND);
-    let mut dedup = BloomDedup::new(ss, weak_equality);
+    let mut dedup = BloomDedup::new(ss, weak_equality)?;
     priority_search(
         ss,
         heuristic,
@@ -1252,7 +1244,7 @@ pub fn novbfs_search_memory_bounded<H: HeuristicTrait, S: SearchSpaceTrait>(
     let mut strategy = NovBFSStrategy::<State>::new(novelty, prefer_higher_g);
     let mut open: BoundedPriorityQueue<NovBFSItem<State>> =
         BoundedPriorityQueue::with_bound(QUEUE_BOUND);
-    let mut dedup = BloomDedup::new(ss, weak_equality);
+    let mut dedup = BloomDedup::new(ss, weak_equality)?;
     priority_search(
         ss,
         heuristic,
