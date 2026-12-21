@@ -1259,8 +1259,8 @@ wheels = [
 
 [[package]]
 name = "unified-planning"
-version = "1.3.1.dev829+g2bded160e"
-source = { git = "https://github.com/aiplan4eu/unified-planning.git#2bded160e1209e9540ac3149d6fc63726fd577ad" }
+version = "1.3.1.dev848+g9494d0b9e"
+source = { git = "https://github.com/aiplan4eu/unified-planning.git#9494d0b9e9a60cfb3db61707fe8a9a7fa58c3538" }
 dependencies = [
     { name = "configspace" },
     { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
