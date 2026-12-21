@@ -33,7 +33,7 @@ rust = [
 dev = [
     "pytest==9.2.0",
     "pytest-regressions==2.11.0",
-    "pytest-xdist==3.8.0",
+    "pytest-xdist==3.9.0",
     "mypy==2.5.0",
     "ruff==0.17.8",
     "pre-commit==4.6.2",
