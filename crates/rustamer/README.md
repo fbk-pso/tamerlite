@@ -8,4 +8,5 @@ pure-Python implementation when `rustamer` is unavailable. Install via
 `pip install "tamerlite[rust]"` to get both; see the main repository
 for documentation, usage, and tutorials.
 
-Released under the GNU General Public License v3.0 (see [LICENSE](LICENSE)).
+Released under the GNU General Public License, version 3 or (at your option)
+any later version (GPL-3.0-or-later). See [LICENSE](LICENSE).
