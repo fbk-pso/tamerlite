@@ -19,7 +19,8 @@ mutex events apart by any positive amount `δ` instead of a fixed epsilon, and a
 plan's times are reported at a concrete `δ` chosen once it is found. The
 fixed-epsilon comparisons set `Problem.epsilon` to 1/100. Every test runs on
 both cores, and `test_cross_backend_parity` checks that they solve
-identically.
+identically, except at time scales below the Rust core's resolution
+(`test_rust_time_resolution_limit`).
 """
 
 import warnings
@@ -332,3 +333,59 @@ def test_cross_backend_parity(make_problem):
         results.append(_solve(problem))
     testing_utils.check_metrics_equality(results)
     assert results[0].plan == results[1].plan
+
+
+@pytest.mark.parametrize(
+    "make_problem, compression, rust_outcome",
+    [
+        pytest.param(
+            lambda gap: problems_generator.get_problem_tight_timed_window(1, gap),
+            True,
+            ResultStatus.UNSOLVABLE_INCOMPLETELY,
+            id="narrow_window",
+        ),
+        pytest.param(
+            problems_generator.get_problem_early_timed_effect,
+            True,
+            ResultStatus.UNSOLVABLE_PROVEN,
+            id="early_timed_effect",
+        ),
+        pytest.param(
+            lambda gap: problems_generator.get_problem_narrow_duration(0, gap),
+            False,
+            ResultStatus.UNSOLVABLE_INCOMPLETELY,
+            id="short_duration",
+        ),
+        pytest.param(
+            lambda gap: problems_generator.get_problem_narrow_duration(0, gap),
+            True,
+            "panic",
+            id="short_duration_compressed",
+        ),
+    ],
+)
+def test_rust_time_resolution_limit(backend, make_problem, compression, rust_outcome):
+    """Known limitation of the Rust core: without a `Problem.epsilon`, its
+    `f64` search can't tell apart times within `STRICT_SEPARATION_TOLERANCE`
+    (1e-6), so it fails on these solvable problems at a scale of 1e-7. The
+    Python core, which is exact, solves them, and both do at 1e-5. The Rust
+    outcomes are wrong: they are pinned to document the limit, so update this
+    test if the Rust core comes to solve these problems."""
+    problem = make_problem(Fraction(1, 10**5))
+    res = _solve(problem, compression_safe_actions=compression)
+    assert res.status == ResultStatus.SOLVED_SATISFICING
+    _assert_valid(problem, res.plan)
+
+    problem = make_problem(Fraction(1, 10**7))
+    if tamerlite.core.use_rustamer and rust_outcome == "panic":
+        # PyO3's `PanicException` derives from `BaseException`.
+        with pytest.raises(BaseException, match="unwrap") as exc_info:
+            _solve(problem, compression_safe_actions=compression)
+        assert exc_info.type.__name__ == "PanicException"
+        return
+    res = _solve(problem, compression_safe_actions=compression)
+    if tamerlite.core.use_rustamer:
+        assert res.status == rust_outcome
+        return
+    assert res.status == ResultStatus.SOLVED_SATISFICING
+    _assert_valid(problem, res.plan)

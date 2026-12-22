@@ -3695,6 +3695,23 @@ def get_problem_strict_separation_chain(shortcut: bool = True) -> Problem:
     return problem
 
 
+def get_problem_early_timed_effect(time: Fraction) -> Problem:
+    """`act` achieves the goal once the timed effect at `time` enables it. For
+    strict separation, with `time` close to the start of the plan."""
+    problem = Problem("early_timed_effect")
+    enabled = Fluent("enabled", BoolType())
+    done = Fluent("done", BoolType())
+    problem.add_fluent(enabled, default_initial_value=False)
+    problem.add_fluent(done, default_initial_value=False)
+    act = InstantaneousAction("act")
+    act.add_precondition(enabled)
+    act.add_effect(done, True)
+    problem.add_action(act)
+    problem.add_timed_effect(GlobalStartTiming(time), enabled, True)
+    problem.add_goal(done)
+    return problem
+
+
 def get_problem_narrow_duration(
     lower: Fraction | int, upper: Fraction | int
 ) -> Problem:

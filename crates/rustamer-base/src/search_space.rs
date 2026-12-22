@@ -57,6 +57,10 @@ type PyDurationInterval = (Vec<PyExpressionNode>, Vec<PyExpressionNode>, bool, b
 /// The `DeltaSTN` tolerance of the search when the problem has no epsilon to
 /// give it a scale. It only decides when two standard parts are
 /// equal (`DeltaTime`): the infinitesimal ones are compared exactly.
+///
+/// Known limitation: times that differ by no more than this can't be told
+/// apart, so a problem at that scale can lose its plans, be reported as proven
+/// unsolvable, or panic in `build_plan`. The Python core is exact.
 const STRICT_SEPARATION_TOLERANCE: f64 = 1e-6;
 
 /// A `DeltaTime` from Python: `None`, a number `c` (`k = 0`), or the pair
