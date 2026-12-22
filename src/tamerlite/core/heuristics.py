@@ -1825,7 +1825,7 @@ class HMaxExplicit(Heuristic):
     produce a value outside its fluent's bounds, which no reachable state
     holds. Such values are discarded when a round's values are merged, which
     keeps a bounded int fluent's set finite. Values read from the evaluated
-    state are kept, including an undefined fluent's out-of-bounds default.
+    state are kept as they are.
 
     This makes it interpreted-function-safe for free: an interpreted-function
     call is just another node `evaluate()` knows how to invoke, and the

@@ -1470,11 +1470,9 @@ def _initial_values_violate_bounds(problem: "up.model.Problem") -> bool:
     a state invariant, the initial state included, so then no plan exists;
     the encoder checks every later state (`Encoder._bound_conditions`).
 
-    Checked before compilation, on the problem as given:
-    `UndefinedInitialNumericRemover` replaces an undefined initial value with
-    a default that ignores bounds, while here an undefined value simply has
-    none (`initial_value` returns `None`) and is exempt. Only the groundings
-    of bounded fluents are enumerated."""
+    Checked on the problem as given, before compilation, where an undefined
+    value simply has none (`initial_value` returns `None`) and is exempt. Only
+    the groundings of bounded fluents are enumerated."""
     for fluent in problem.fluents:
         fluent_type = fluent.type
         if not (fluent_type.is_int_type() or fluent_type.is_real_type()):
