@@ -6049,13 +6049,8 @@ def test_bounded_initial_violation_is_proven_unsolvable(disable_rustamer):
 
 @pytest.mark.parametrize("disable_rustamer", [True, False])
 def test_bounded_undefined_initial_value_is_not_a_violation(disable_rustamer):
-    """An undefined initial value has no value to violate a bound, although
-    `UndefinedInitialNumericRemover` replaces it with a default (0) below the
-    lower bound: `set_x` defines it, then `bump` raises it.
-
-    Not validated: UP's sequential simulator counts an undefined bounded
-    fluent as violating its bound in the initial state, so it rejects every
-    plan of this problem."""
+    """An undefined initial value has no value to violate a bound: `set_x`
+    defines it, then `bump` raises it."""
     reload_tamerlite(disable_rustamer)
     problem = problems_generator.get_problem_bounded_undefined_initial()
     assert problem.kind.has_undefined_initial_numeric()
@@ -6063,6 +6058,8 @@ def test_bounded_undefined_initial_value_is_not_a_violation(disable_rustamer):
         res = planner.solve(problem, timeout=60)
     assert res.status == ResultStatus.SOLVED_SATISFICING
     assert _plan_action_names(res.plan) == ["set_x", "bump"]
+    with PlanValidator(problem_kind=problem.kind) as v:
+        assert v.validate(problem, res.plan)
 
 
 def test_bound_conditions_skip_implied_sides():
