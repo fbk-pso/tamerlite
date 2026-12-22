@@ -16,6 +16,7 @@
 #
 
 import logging
+import math
 import time
 import warnings
 import weakref
@@ -45,9 +46,8 @@ from unified_planning.exceptions import (
     UPUsageError,
 )
 from unified_planning.model import FNode, InterpretedFunction, ProblemKind, StartTiming
-from unified_planning.model.fluent import get_all_fluent_exp
 from unified_planning.model.state import State
-from unified_planning.model.types import _RealType
+from unified_planning.model.types import _RealType, domain_size
 from unified_planning.plans import ActionInstance, PlanKind
 
 from tamerlite.converter import interpreted_function_scope, new_if_cache
@@ -1471,9 +1471,12 @@ def _initial_values_violate_bounds(problem: "up.model.Problem") -> bool:
     the encoder checks every later state (`Encoder._bound_conditions`).
 
     Checked on the problem as given, before compilation, where an undefined
-    value simply has none (`initial_value` returns `None`) and is exempt. Only
-    the groundings of bounded fluents are enumerated."""
-    for fluent in problem.fluents:
+    value simply has none and is exempt. Only a default can be out of bounds:
+    `set_initial_value` rejects such a value, while `add_fluent` and the
+    problem's `initial_defaults` accept it. It counts only if some grounding
+    falls back on it, i.e. the fluent has fewer explicit initial values than
+    groundings, which are counted rather than enumerated."""
+    for fluent, default in problem.fluents_defaults.items():
         fluent_type = fluent.type
         if not (fluent_type.is_int_type() or fluent_type.is_real_type()):
             continue
@@ -1481,13 +1484,13 @@ def _initial_values_violate_bounds(problem: "up.model.Problem") -> bool:
         upper = cast(_RealType, fluent_type).upper_bound
         if lower is None and upper is None:
             continue
-        for fluent_exp in get_all_fluent_exp(problem, fluent):
-            value = problem.initial_value(fluent_exp)
-            if value is None:
-                continue
-            v = value.constant_value()
-            if (lower is not None and v < lower) or (upper is not None and v > upper):
-                return True
+        v = default.constant_value()
+        if (lower is None or lower <= v) and (upper is None or v <= upper):
+            continue
+        explicit = sum(f.fluent() == fluent for f in problem.explicit_initial_values)
+        groundings = math.prod(domain_size(problem, p.type) for p in fluent.signature)
+        if explicit < groundings:
+            return True
     return False
 
 

@@ -6047,6 +6047,21 @@ def test_bounded_initial_violation_is_proven_unsolvable(disable_rustamer):
     assert [r.status for r in results] == [ResultStatus.UNSOLVABLE_PROVEN]
 
 
+@pytest.mark.parametrize("all_explicit", [True, False])
+def test_bounded_default_counts_only_if_used(all_explicit):
+    """An out-of-bounds default makes the initial state invalid only if some
+    grounding of its fluent has no explicit initial value."""
+    problem = problems_generator.get_problem_bounded_default_violation(all_explicit)
+    with OneshotPlanner(name="tamerlite") as planner:
+        res = planner.solve(problem, timeout=60)
+    if all_explicit:
+        assert res.status == ResultStatus.SOLVED_SATISFICING
+        with PlanValidator(problem_kind=problem.kind) as v:
+            assert v.validate(problem, res.plan)
+    else:
+        assert res.status == ResultStatus.UNSOLVABLE_PROVEN
+
+
 @pytest.mark.parametrize("disable_rustamer", [True, False])
 def test_bounded_undefined_initial_value_is_not_a_violation(disable_rustamer):
     """An undefined initial value has no value to violate a bound: `set_x`
