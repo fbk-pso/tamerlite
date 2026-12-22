@@ -622,7 +622,7 @@ def test_heuristic_fixed_values():
                 "hmax_explicit": [5, 4, 3, 3, 3, 2],
                 "hmax": [5, 4, 3, 3, 3, 2],
                 "hadd": [12, 9, 6, 5, 4, 4],
-                "hff": [3, 2, 3, 3, 3, 2],
+                "hff": [7, 6, 6, 5, 4, 3],
             },
             ["action1", "action2", "action3", "action3", "action4"],
         ),
@@ -680,10 +680,11 @@ def test_heuristic_fixed_values():
                         assert values[heuristic_name][i] == h_val
 
 
-def _hmax_on(problem):
-    """Encode `problem` without preprocessing and build an hmax over it with
-    whichever backend is loaded; return the heuristic and the search space."""
-    from tamerlite.core import HMax
+def _heuristic_on(problem, name):
+    """Encode `problem` without preprocessing and build the heuristic
+    `tamerlite.core` calls `name` over it with whichever backend is loaded;
+    return the heuristic and the search space."""
+    import tamerlite.core
 
     lifted_problem, ground_problem, map_back_action_instance = (
         testing_utils.compile_problem(problem)
@@ -697,7 +698,7 @@ def _hmax_on(problem):
         relevance_analysis=False,
     )
     assert encoder.goal is not None
-    heuristic = HMax(
+    heuristic = getattr(tamerlite.core, name)(
         encoder.actions,
         encoder.fluent_domains,
         encoder.events,
@@ -718,12 +719,35 @@ def test_hmax_single_numeric_achiever_does_not_drain():
     the flag; both cores' values on the two problems are pinned by
     `test_heuristic_values`."""
     reload_tamerlite(True)
-    heuristic, _ = _hmax_on(
-        problems_generator.get_problem_hmax_numeric_single_achiever()
+    heuristic, _ = _heuristic_on(
+        problems_generator.get_problem_hmax_numeric_single_achiever(), "HMax"
     )
     assert heuristic._drain_heap is False
-    reopening, _ = _hmax_on(problems_generator.get_problem_hmax_numeric_reopening())
+    reopening, _ = _heuristic_on(
+        problems_generator.get_problem_hmax_numeric_reopening(), "HMax"
+    )
     assert reopening._drain_heap is True
+
+
+@pytest.mark.parametrize("disable_rustamer", [True, False])
+@pytest.mark.parametrize("durative", [False, True])
+def test_hff_counts_repetitions(durative, disable_rustamer):
+    """hff counts an action once per application it needs, but not once per
+    condition needing it: raising `level` to 5 takes 5 pumps, for both goals
+    at once. One of them being in progress already counts as started, so every
+    event on the way to the goal lowers hff by exactly 1."""
+    reload_tamerlite(disable_rustamer)
+    heuristic, ss = _heuristic_on(
+        problems_generator.get_problem_pump(durative, target=5), "HFF"
+    )
+    state = ss.initial_state()
+    values = [heuristic.eval(state, ss)]
+    while not ss.goal_reached(state):
+        # the successor that finishes a pump in progress rather than idling
+        state = min(ss.get_successor_states(state), key=lambda s: heuristic.eval(s, ss))
+        values.append(heuristic.eval(state, ss))
+    events = 10 if durative else 5
+    assert values == list(range(events, -1, -1))
 
 
 @pytest.mark.parametrize(

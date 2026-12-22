@@ -27,11 +27,11 @@ hff:
 - 1
 - 0
 hff_inadmissible:
-- 1
-- 1
-- 1
-- 1
-- 1
+- 8
+- 8
+- 6
+- 4
+- 2
 - 0
 hff_no_numbers:
 - 0

@@ -3341,6 +3341,26 @@ def get_problem_visit_all() -> Problem:
     return problem
 
 
+def get_problem_pump(durative: bool, target: int) -> Problem:
+    """A single action that raises `level` by 1, at its end when `durative`,
+    and two goals that both need `level` to reach `target`."""
+    level = Fluent("level", IntType())
+    problem = Problem("pump")
+    problem.add_fluent(level, default_initial_value=0)
+    if durative:
+        durative_pump = DurativeAction("pump")
+        durative_pump.set_fixed_duration(1)
+        durative_pump.add_increase_effect(EndTiming(), level, 1)
+        problem.add_action(durative_pump)
+    else:
+        pump = InstantaneousAction("pump")
+        pump.add_increase_effect(level, 1)
+        problem.add_action(pump)
+    problem.add_goal(GE(level, target))
+    problem.add_goal(GE(Times(level, 2), 2 * target))
+    return problem
+
+
 def get_problem_counter() -> Problem:
     """`x` starts at 0 and `inc` adds 3 to it until `x >= 10`: four
     applications of a single simple numeric achiever."""

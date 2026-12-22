@@ -14,13 +14,13 @@ hadd_no_numbers:
 - 1
 - 0
 hff:
-- 1
-- 1
+- 3
+- 2
 - 1
 - 0
 hff_inadmissible:
-- 1
-- 1
+- 3
+- 2
 - 1
 - 0
 hff_no_numbers:

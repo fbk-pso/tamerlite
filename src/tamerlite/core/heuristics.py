@@ -283,6 +283,13 @@ class DeleteRelaxationHeuristic(Heuristic):
     is unreached, so its cost is only computed once `unreached` (per
     operator, counting distinct leaves) drops to 0; a precondition with an OR
     node is recomputed whenever one of its leaves gets cheaper.
+
+    hff is the number of events in the relaxed plan extracted from these
+    costs, plus the events left to the durative actions in progress. An action
+    counts once per application it needs, i.e. the most any single condition
+    it achieves takes: several applications for a simple numeric condition,
+    one for anything else. Unlike in hadd, it doesn't count again for each
+    condition that needs it.
     """
 
     def __init__(
@@ -1418,14 +1425,16 @@ class DeleteRelaxationHeuristic(Heuristic):
         if not hff:
             return h, None
 
-        res = 0
+        res = 0.0
         for a, (j, _) in state.todo.items():
             res += len(self._events[a]) - j
 
         if h == 0.0:
             return float(res), None
 
-        relaxed_plan = set()
+        # Per action of the relaxed plan, how many applications it needs: the
+        # most any condition it achieves there takes.
+        relaxed_plan: dict[Action, float] = {}
         stack = _supporting_conditions(self._indexed_goals, cond_cost)
         visited = set(stack)
         while len(stack) > 0:
@@ -1433,15 +1442,22 @@ class DeleteRelaxationHeuristic(Heuristic):
             op = reached_by[g]
             if op < 0:
                 continue
-            relaxed_plan.add(self._operators[op].action)
+            o = self._operators[op]
+            # `cond_cost[g]` is `repetitions * o.cost + op_cost[op]`, with one
+            # repetition for a non-numeric effect.
+            repetitions = (cond_cost[g] - op_cost[op]) / o.cost
+            if repetitions > relaxed_plan.get(o.action, 0.0):
+                relaxed_plan[o.action] = repetitions
             for cid in _supporting_conditions(self._op_conditions[op], cond_cost):
                 if cid not in visited:
                     visited.add(cid)
                     stack.append(cid)
 
-        for a in relaxed_plan:
-            if a not in state.todo:
-                res += len(self._events[a])
+        for a, repetitions in relaxed_plan.items():
+            if a in state.todo:
+                # the application in progress is already counted above
+                repetitions -= 1.0
+            res += repetitions * len(self._events[a])
 
         return float(res), None
 

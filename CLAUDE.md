@@ -388,6 +388,18 @@ The invariant is exercised by `problems_generator.get_problem_object_equality_fl
 the empty-domain-intersection case) via `tests/test_engine.py`'s
 cross-backend/cross-heuristic parametrization.
 
+**hff counts an action once per application it needs.** The relaxed plan holds
+each action once, with the most applications any single condition it achieves
+takes (`(cond_cost[g] - op_cost[op]) / o.cost`, i.e. `_repetitions`/`repetitions`
+for a simple numeric condition and 1 for anything else), and hff adds up
+`applications * events`. Counting each action once made hff flat while a numeric
+condition was being approached: it only dropped when the condition became true.
+It is still not hadd: an action several conditions need counts once, not once per
+condition. An action in progress has one application already counted by its
+events left, so only the others are added; skipping it altogether would make hff
+drop when a repeated durative action starts and rise again when it ends. Pinned
+by `tests/test_engine.py::test_hff_counts_repetitions`.
+
 **The constant `True` never becomes a leaf of a `HeuristicExpression`.** The
 delete relaxation's per-evaluation cost table only holds *facts* (current
 literals, satisfied numeric/interpreted-function conditions, action-progress

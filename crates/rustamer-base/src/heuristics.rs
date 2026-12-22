@@ -2428,14 +2428,21 @@ impl DeleteRelaxationHeuristic {
             return Ok((Some(res), None));
         }
 
-        let mut relaxed_plan = FxHashSet::with_hasher(FxBuildHasher);
+        // Per action of the relaxed plan, how many applications it needs: the
+        // most any condition it achieves there takes.
+        let mut relaxed_plan: FxHashMap<Action, f64> = FxHashMap::with_hasher(FxBuildHasher);
         let mut stack: Vec<u32> = Vec::new();
         supporting_conditions(&self.goals, &buffers.cond_cost, &mut stack);
         let mut visited: FxHashSet<u32> = stack.iter().copied().collect();
         let mut leaves = Vec::new();
         while let Some(g) = stack.pop() {
             if let Some(op) = buffers.reached_by[g as usize] {
-                relaxed_plan.insert(self.operators[op].action);
+                let o = &self.operators[op];
+                // `cond_cost[g]` is `repetitions * o.cost + op_cost[op]`, with
+                // one repetition for a non-numeric effect.
+                let repetitions = (buffers.cond_cost[g as usize] - buffers.op_cost[op]) / o.cost;
+                let needed = relaxed_plan.entry(o.action).or_insert(0.0);
+                *needed = needed.max(repetitions);
                 supporting_conditions(&self.op_conditions[op], &buffers.cond_cost, &mut leaves);
                 for cid in leaves.drain(..) {
                     if visited.insert(cid) {
@@ -2444,10 +2451,12 @@ impl DeleteRelaxationHeuristic {
                 }
             }
         }
-        for a in relaxed_plan {
-            if !state.todo.contains_key(&a) {
-                res += self.events[&a] as f64;
+        for (a, mut repetitions) in relaxed_plan {
+            if state.todo.contains_key(&a) {
+                // the application in progress is already counted above
+                repetitions -= 1.0;
             }
+            res += repetitions * self.events[&a] as f64;
         }
 
         Ok((Some(res), None))
