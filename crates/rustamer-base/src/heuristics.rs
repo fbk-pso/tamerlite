@@ -140,9 +140,15 @@ impl NumericBounds {
 
     /// Whether the numeric `value` lies within these bounds.
     fn contains(&self, value: &ExpressionNode) -> PyResult<bool> {
-        let v = get_rational_from_expression_node(value)?;
-        Ok(self.lower.as_ref().is_none_or(|l| *l <= v)
-            && self.upper.as_ref().is_none_or(|u| v <= *u))
+        let v = as_num_ref(value)?;
+        Ok(self
+            .lower
+            .as_ref()
+            .is_none_or(|l| num_cmp(NumRef::Rational(l), v).is_le())
+            && self
+                .upper
+                .as_ref()
+                .is_none_or(|u| num_cmp(v, NumRef::Rational(u)).is_le()))
     }
 }
 
