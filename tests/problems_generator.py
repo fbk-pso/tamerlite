@@ -3802,6 +3802,32 @@ def get_problem_bounded_initial_violation() -> Problem:
     return problem
 
 
+def get_problem_bounded_default_violation(all_explicit: bool) -> Problem:
+    """A default initial value outside a bound: `level(l)` (of type
+    `int[0, 3]`) defaults to 5 and is set explicitly to 1 on `l1`, and with
+    `all_explicit` on `l2` too. Then no grounding falls back on the default,
+    the initial state is valid and `finish` alone reaches the goal; otherwise
+    `level(l2) = 5` violates the bound and no plan exists."""
+    problem = Problem("bounded_default_violation")
+    Location = UserType("Location")
+    level = Fluent("level", IntType(0, 3), l=Location)
+    done = Fluent("done", BoolType())
+    problem.add_fluent(level, default_initial_value=5)
+    problem.add_fluent(done, default_initial_value=False)
+    l1, l2 = Object("l1", Location), Object("l2", Location)
+    problem.add_objects([l1, l2])
+    problem.set_initial_value(level(l1), 1)
+    if all_explicit:
+        problem.set_initial_value(level(l2), 1)
+
+    finish = InstantaneousAction("finish")
+    finish.add_effect(done, True)
+    problem.add_action(finish)
+
+    problem.add_goal(done)
+    return problem
+
+
 def get_problem_bounded_temporal(compression_safe: bool = False) -> Problem:
     """A bound reached by durative start effects: three fills, each
     increasing `level` (of type `int[0, 5]`) by 3 at start, and an `empty`
