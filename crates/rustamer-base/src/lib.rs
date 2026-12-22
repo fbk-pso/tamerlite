@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 //
 
+mod bloom;
 mod expressions;
 mod expressions_utils;
 mod heuristics;
