@@ -15,6 +15,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 #
 
+import math
 import warnings
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Iterator, MutableMapping
@@ -64,6 +65,66 @@ from tamerlite.core.search_space import (
     FluentKind,
     SearchSpaceABC,
 )
+
+
+def _fluent_bound(
+    condition: FNode,
+) -> tuple[tuple[FNode, bool], tuple[Fraction | int, bool]] | None:
+    """Reads a comparison of a numeric fluent with a constant (`k <= f`,
+    `k < f`, `f <= k`, `f < k`), or the negation of one, as
+    `(side, tightness)`, or returns `None` for any other condition. `side` is
+    the fluent and whether the bound is an upper one; of two conditions with
+    the same `side`, the one with the greater or equal `tightness` implies the
+    other. On an int fluent the constant becomes the first integer that
+    satisfies the comparison, so `2 < f` and `3 <= f` are equally tight."""
+    negated = condition.is_not()
+    if negated:
+        condition = condition.arg(0)
+    if not (condition.is_le() or condition.is_lt()):
+        return None
+    left, right = condition.args
+    strict = condition.is_lt()
+    if negated:
+        # `not (a <= b)` is `b < a`, and `not (a < b)` is `b <= a`.
+        left, right, strict = right, left, not strict
+    is_upper = left.is_fluent_exp()
+    fluent, constant = (left, right) if is_upper else (right, left)
+    if not fluent.is_fluent_exp() or not (
+        constant.is_int_constant() or constant.is_real_constant()
+    ):
+        return None
+    # An upper bound is negated, so that greater is tighter on both sides.
+    limit = -constant.constant_value() if is_upper else constant.constant_value()
+    if fluent.fluent().type.is_int_type():
+        limit = math.floor(limit) + 1 if strict else math.ceil(limit)
+        strict = False
+    return (fluent, is_upper), (limit, strict)
+
+
+def _tightest_bounds(
+    conditions: Iterable[FNode],
+) -> dict[tuple[FNode, bool], tuple[Fraction | int, bool]]:
+    """The greatest tightness of `conditions` on each side (`_fluent_bound`)."""
+    tightest: dict[tuple[FNode, bool], tuple[Fraction | int, bool]] = {}
+    for condition in conditions:
+        bound = _fluent_bound(condition)
+        if bound is not None:
+            side, tightness = bound
+            tightest[side] = max(tightest.get(side, tightness), tightness)
+    return tightest
+
+
+def _is_implied(
+    condition: FNode,
+    tightest: dict[tuple[FNode, bool], tuple[Fraction | int, bool]],
+) -> bool:
+    """Whether one of the conditions `tightest` was built from
+    (`_tightest_bounds`) implies `condition`."""
+    bound = _fluent_bound(condition)
+    if bound is None:
+        return False
+    side, tightness = bound
+    return side in tightest and tightest[side] >= tightness
 
 
 def _format_timing(timing: Timing) -> str:
@@ -1592,9 +1653,11 @@ class Encoder:
     ) -> Expression:
         """The conjunction of `conditions` and of the event conditions
         returned by `_convert_effects` (`definedness_conditions` and
-        `_bound_conditions`), converted, without repeating one already among
-        the normalized `conditions`. Only `conditions` is normalized (see the
-        module-level function `definedness_conditions`)."""
+        `_bound_conditions`), converted, without those already among the
+        normalized `conditions` or implied by one of them, and without the
+        `conditions` implied by one of those left (`_fluent_bound`). Only
+        `conditions` is normalized (see the module-level function
+        `definedness_conditions`)."""
         em = self._problem.environment.expression_manager
         if len(definedness_conditions) == 0:
             return self._convert_expression(em.And(conditions))
@@ -1605,11 +1668,22 @@ class Encoder:
             parts = list(normalized.args)
         else:
             parts = [normalized]
-        # A condition already among the normalized ones (a bound condition
-        # that repeats a guard precondition) would give the delete-relaxation
-        # heuristics a second, separately costed condition for the same fact.
+        # A bound condition and a guard precondition that limit the same side of
+        # one fluent would give the delete-relaxation heuristics two separately
+        # costed conditions for the same fact, so only the tighter one is kept
+        # (the guard if they are equally tight). This is not a full
+        # deduplication: a guard that isn't a comparison of the fluent with a
+        # constant or its negation (`f == 5`, `0 <= f - 3`) stays next to the
+        # bound, and guards are not compared with each other.
         present = set(parts)
-        extra = [c for c in definedness_conditions if c not in present]
+        guards = _tightest_bounds(parts)
+        extra = [
+            c
+            for c in definedness_conditions
+            if c not in present and not _is_implied(c, guards)
+        ]
+        bounds = _tightest_bounds(extra)
+        parts = [c for c in parts if not _is_implied(c, bounds)]
         return self._converter.convert(em.And(parts + extra))
 
     def _convert_effects(

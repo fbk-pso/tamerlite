@@ -6043,6 +6043,51 @@ def test_bound_conditions_skip_implied_sides():
     assert [str(c) for c in dec_conditions] == ["(2 <= c)"]
 
 
+def test_only_tighter_of_guard_and_bound_is_kept():
+    """Of a guard precondition and the bound condition of an effect, an event
+    keeps only the one that implies the other, if any: on an int fluent
+    `i > 2` implies `3 <= i`, on a real one `3 <= r` implies `r > 2`."""
+    problem = problems_generator.get_problem_bounded_guards()
+    lifted_problem, ground_problem, map_back_action_instance = (
+        testing_utils.compile_problem(problem)
+    )
+    encoder = Encoder(
+        ground_problem,
+        lifted_problem,
+        map_back_action_instance,
+        symmetry_breaking=False,
+        compression_safe_actions=False,
+        relevance_analysis=False,
+    )
+    em = ground_problem.environment.expression_manager
+    assert len(ground_problem.actions) == len(problem.actions)
+    for action in ground_problem.actions:
+        _, bounds, _ = encoder._convert_effects(list(action.effects))
+        assert len(bounds) == 1, action.name
+        guards = [encoder._normalize_expression(c) for c in action.preconditions]
+        expected = {
+            "implied": guards,
+            "weaker": bounds,
+            "kept": guards + bounds,
+        }[action.name.split("_")[0]]
+        assert encoder._convert_conditions(
+            guards, bounds
+        ) == encoder._converter.convert(em.And(expected)), action.name
+
+
+@pytest.mark.parametrize("disable_rustamer", [True, False])
+def test_merged_guards_and_bounds_keep_plans_valid(disable_rustamer):
+    """With only the tighter of a guard and a bound on each event, a plan
+    still respects both."""
+    reload_tamerlite(disable_rustamer)
+    problem = problems_generator.get_problem_bounded_guards()
+    with OneshotPlanner(name="tamerlite") as planner:
+        res = planner.solve(problem, timeout=60)
+    assert res.status == ResultStatus.SOLVED_SATISFICING
+    with PlanValidator(problem_kind=problem.kind) as v:
+        assert v.validate(problem, res.plan)
+
+
 @pytest.mark.parametrize(
     "c_type, expected",
     [
