@@ -3766,9 +3766,8 @@ def get_problem_bounded_undefined_initial() -> Problem:
     """A bounded fluent with no initial value: `x` (of type `int[5, 10]`) is
     undefined until `set_x` assigns 5, then `bump` increases it by 5 (UP
     rejects a constant increase outside the fluent's type), and the goal is
-    `x >= 8`. `UndefinedInitialNumericRemover` gives `x` an initial default
-    of 0, below its lower bound, which must not count as an initial state
-    violating it: set_x, bump."""
+    `x >= 8`. A fluent with no value violates no bound, so the initial state
+    is valid: set_x, bump."""
     problem = Problem("bounded_undefined_initial")
     x = Fluent("x", IntType(5, 10))
     problem.add_fluent(x)

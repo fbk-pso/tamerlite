@@ -1757,11 +1757,10 @@ class Encoder:
         every defined value is within bounds is an invariant (each write is
         checked here, the initial state by the engine), so `f + c` with
         constant increases `c >= 0` can't go below the lower bound, nor `f - c`
-        above the upper one. An undefined initial value, which
-        `UndefinedInitialNumericRemover` replaces with a default that can lie
-        outside the bounds (0, when no action assigns the fluent a constant),
-        doesn't break it: the remover makes every increase and decrease of
-        such a fluent require its value to be defined."""
+        above the upper one. An undefined initial value doesn't break it:
+        `UndefinedInitialNumericRemover` replaces it with a default within the
+        bounds, and makes every increase and decrease of such a fluent require
+        its value to be defined."""
         fluent_type = fluent.fluent().type
         if not (fluent_type.is_int_type() or fluent_type.is_real_type()):
             return []
