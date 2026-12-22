@@ -3802,6 +3802,51 @@ def get_problem_bounded_initial_violation() -> Problem:
     return problem
 
 
+def get_problem_bounded_guards() -> Problem:
+    """Guards next to the bound of the fluent they read: every action changes
+    the int fluent `i` or the real fluent `r` (both within `[0, 10]`) by 3,
+    under one precondition. A decrease has the bound condition `3 <= f`, an
+    increase `f <= 7`. An action's name starts with `implied` if its guard
+    implies that condition, with `weaker` if the condition implies the guard,
+    and with `kept` if neither implies the other. The goal, `i <= 1` and
+    `r <= 1`, needs three decreases of each."""
+    problem = Problem("bounded_guards")
+    i = Fluent("i", IntType(0, 10))
+    r = Fluent("r", RealType(0, 10))
+    problem.add_fluent(i, default_initial_value=10)
+    problem.add_fluent(r, default_initial_value=10)
+
+    def add(name: str, fluent: Fluent, guard: FNode, increase: bool = False) -> None:
+        a = InstantaneousAction(name)
+        a.add_precondition(guard)
+        if increase:
+            a.add_increase_effect(fluent, 3)
+        else:
+            a.add_decrease_effect(fluent, 3)
+        problem.add_action(a)
+
+    add("implied_same", i, GE(i, 3))
+    add("implied_int_strict", i, GT(i, 2))
+    add("implied_int_fraction", i, GE(i, Fraction(5, 2)))
+    add("implied_tighter", i, GE(i, 5))
+    add("implied_real_strict", r, GT(r, 3))
+    add("implied_int_negated", i, Not(LE(i, 2)))
+    add("implied_real_negated", r, Not(LT(r, 3)))
+    add("implied_upper_negated", i, Not(GT(i, 7)), increase=True)
+    add("implied_upper", i, LT(i, 8), increase=True)
+    add("implied_real_upper", r, LE(r, 6), increase=True)
+    add("weaker_int", i, GE(i, 2))
+    add("weaker_real_strict", r, GT(r, 2))
+    add("weaker_real_negated", r, Not(LE(r, 2)))
+    add("weaker_real_upper", r, LT(r, 8), increase=True)
+    add("kept_other_side", i, LE(i, 5))
+    add("kept_other_fluent", r, GE(i, 5))
+
+    problem.add_goal(LE(i, 1))
+    problem.add_goal(LE(r, 1))
+    return problem
+
+
 def get_problem_bounded_default_violation(all_explicit: bool) -> Problem:
     """A default initial value outside a bound: `level(l)` (of type
     `int[0, 3]`) defaults to 5 and is set explicitly to 1 on `l1`, and with
