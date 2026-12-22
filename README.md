@@ -34,6 +34,13 @@ For a contributor setup (uv + just + pre-commit + dev tools), see
 > or if you set the environment variable `DISABLE_RUSTAMER=1`, TamerLite
 > transparently falls back to a slower pure-Python implementation.
 
+> **Known limitation:** the Rust backend uses floating-point times. On temporal
+> problems without a `Problem.epsilon`, it can't tell apart times that differ by
+> about `1e-6` or less. It may then miss a plan, wrongly report
+> `UNSOLVABLE_PROVEN`, or crash. If your problem has such small time
+> differences, use larger time units, set a `Problem.epsilon` well below them,
+> or set `DISABLE_RUSTAMER=1` to use the exact Python implementation.
+
 ## Usage
 
 TamerLite is fully integrated with the [Unified Planning](https://github.com/aiplan4eu/unified-planning) framework. Register the planner engine with the Unified Planning environment:
