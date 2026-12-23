@@ -159,6 +159,8 @@ def _supporting_conditions(
 class Operator:
     id: int
     action: Action = field(compare=False)
+    # the index, among the events of `action`, of the one this operator relaxes
+    event_index: int = field(compare=False)
     effects: tuple[tuple[Fluent, bool | ObjectNode], ...] = field(compare=False)
     constant_increase_effects: dict[Fluent, int | Fraction] = field(compare=False)
     constant_assign_effects: dict[Fluent, int | Fraction] = field(compare=False)
@@ -384,6 +386,7 @@ class DeleteRelaxationHeuristic(Heuristic):
                         Operator(
                             len(self._operators),
                             a,
+                            i,
                             tuple(effects),
                             constant_increase_effects,
                             constant_assign_effects,
@@ -1433,7 +1436,9 @@ class DeleteRelaxationHeuristic(Heuristic):
             return float(res), None
 
         # Per action of the relaxed plan, how many applications it needs: the
-        # most any condition it achieves there takes.
+        # most any condition it achieves there takes. The events left to an
+        # action in progress are already counted above, so they provide one
+        # application of the operators still to fire, but none of the others.
         relaxed_plan: dict[Action, float] = {}
         stack = _supporting_conditions(self._indexed_goals, cond_cost)
         visited = set(stack)
@@ -1446,6 +1451,8 @@ class DeleteRelaxationHeuristic(Heuristic):
             # `cond_cost[g]` is `repetitions * o.cost + op_cost[op]`, with one
             # repetition for a non-numeric effect.
             repetitions = (cond_cost[g] - op_cost[op]) / o.cost
+            if o.action in state.todo and o.event_index >= state.todo[o.action][0]:
+                repetitions -= 1.0
             if repetitions > relaxed_plan.get(o.action, 0.0):
                 relaxed_plan[o.action] = repetitions
             for cid in _supporting_conditions(self._op_conditions[op], cond_cost):
@@ -1454,9 +1461,6 @@ class DeleteRelaxationHeuristic(Heuristic):
                     stack.append(cid)
 
         for a, repetitions in relaxed_plan.items():
-            if a in state.todo:
-                # the application in progress is already counted above
-                repetitions -= 1.0
             res += repetitions * len(self._events[a])
 
         return float(res), None

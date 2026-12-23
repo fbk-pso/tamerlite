@@ -256,6 +256,8 @@ impl Clone for CustomHeuristic {
 struct Operator {
     id: OperatorID,
     action: Action,
+    /// The index, among the events of `action`, of the one this operator relaxes.
+    event_index: usize,
     effects: Vec<Expression>,
     constant_increase_effects: FxHashMap<Fluent, f64>,
     constant_assign_effects: FxHashMap<Fluent, f64>,
@@ -2037,6 +2039,7 @@ impl DeleteRelaxationHeuristic {
                     operators.push(Operator {
                         id: OperatorID::new(operators.len()),
                         action: *a,
+                        event_index: i,
                         effects,
                         constant_increase_effects,
                         constant_assign_effects,
@@ -2429,7 +2432,9 @@ impl DeleteRelaxationHeuristic {
         }
 
         // Per action of the relaxed plan, how many applications it needs: the
-        // most any condition it achieves there takes.
+        // most any condition it achieves there takes. The events left to an
+        // action in progress are already counted above, so they provide one
+        // application of the operators still to fire, but none of the others.
         let mut relaxed_plan: FxHashMap<Action, f64> = FxHashMap::with_hasher(FxBuildHasher);
         let mut stack: Vec<u32> = Vec::new();
         supporting_conditions(&self.goals, &buffers.cond_cost, &mut stack);
@@ -2440,7 +2445,13 @@ impl DeleteRelaxationHeuristic {
                 let o = &self.operators[op];
                 // `cond_cost[g]` is `repetitions * o.cost + op_cost[op]`, with
                 // one repetition for a non-numeric effect.
-                let repetitions = (buffers.cond_cost[g as usize] - buffers.op_cost[op]) / o.cost;
+                let mut repetitions =
+                    (buffers.cond_cost[g as usize] - buffers.op_cost[op]) / o.cost;
+                if let Some((next_event, _)) = state.todo.get(&o.action) {
+                    if o.event_index >= *next_event {
+                        repetitions -= 1.0;
+                    }
+                }
                 let needed = relaxed_plan.entry(o.action).or_insert(0.0);
                 *needed = needed.max(repetitions);
                 supporting_conditions(&self.op_conditions[op], &buffers.cond_cost, &mut leaves);
@@ -2451,11 +2462,7 @@ impl DeleteRelaxationHeuristic {
                 }
             }
         }
-        for (a, mut repetitions) in relaxed_plan {
-            if state.todo.contains_key(&a) {
-                // the application in progress is already counted above
-                repetitions -= 1.0;
-            }
+        for (a, repetitions) in relaxed_plan {
             res += repetitions * self.events[&a] as f64;
         }
 

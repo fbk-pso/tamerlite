@@ -730,15 +730,20 @@ def test_hmax_single_numeric_achiever_does_not_drain():
 
 
 @pytest.mark.parametrize("disable_rustamer", [True, False])
-@pytest.mark.parametrize("durative", [False, True])
-def test_hff_counts_repetitions(durative, disable_rustamer):
+@pytest.mark.parametrize(
+    "timing",
+    [None, StartTiming(), EndTiming()],
+    ids=["instantaneous", "at_start", "at_end"],
+)
+def test_hff_counts_repetitions(timing, disable_rustamer):
     """hff counts an action once per application it needs, but not once per
     condition needing it: raising `level` to 5 takes 5 pumps, for both goals
-    at once. One of them being in progress already counts as started, so every
-    event on the way to the goal lowers hff by exactly 1."""
+    at once. The events left to a pump in progress count as one of these pumps
+    only if they include the one raising `level`, so every event on the way to
+    the goal lowers hff by exactly 1."""
     reload_tamerlite(disable_rustamer)
     heuristic, ss = _heuristic_on(
-        problems_generator.get_problem_pump(durative, target=5), "HFF"
+        problems_generator.get_problem_pump(timing, target=5), "HFF"
     )
     state = ss.initial_state()
     values = [heuristic.eval(state, ss)]
@@ -746,7 +751,7 @@ def test_hff_counts_repetitions(durative, disable_rustamer):
         # the successor that finishes a pump in progress rather than idling
         state = min(ss.get_successor_states(state), key=lambda s: heuristic.eval(s, ss))
         values.append(heuristic.eval(state, ss))
-    events = 10 if durative else 5
+    events = 5 if timing is None else 10
     assert values == list(range(events, -1, -1))
 
 

@@ -3341,16 +3341,21 @@ def get_problem_visit_all() -> Problem:
     return problem
 
 
-def get_problem_pump(durative: bool, target: int) -> Problem:
-    """A single action that raises `level` by 1, at its end when `durative`,
-    and two goals that both need `level` to reach `target`."""
+def get_problem_pump(timing: Timing | None, target: int) -> Problem:
+    """A single action that raises `level` by 1, and two goals that both need
+    `level` to reach `target`. The action is instantaneous when `timing` is
+    `None`; otherwise it is durative, raises `level` at `timing` and always has
+    an event at its start and one at its end."""
     level = Fluent("level", IntType())
     problem = Problem("pump")
     problem.add_fluent(level, default_initial_value=0)
-    if durative:
+    if timing is not None:
+        pumped = Fluent("pumped")
+        problem.add_fluent(pumped, default_initial_value=False)
         durative_pump = DurativeAction("pump")
         durative_pump.set_fixed_duration(1)
-        durative_pump.add_increase_effect(EndTiming(), level, 1)
+        durative_pump.add_increase_effect(timing, level, 1)
+        durative_pump.add_effect(EndTiming(), pumped, True)
         problem.add_action(durative_pump)
     else:
         pump = InstantaneousAction("pump")

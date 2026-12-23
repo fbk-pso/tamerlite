@@ -395,10 +395,13 @@ for a simple numeric condition and 1 for anything else), and hff adds up
 `applications * events`. Counting each action once made hff flat while a numeric
 condition was being approached: it only dropped when the condition became true.
 It is still not hadd: an action several conditions need counts once, not once per
-condition. An action in progress has one application already counted by its
-events left, so only the others are added; skipping it altogether would make hff
-drop when a repeated durative action starts and rise again when it ends. Pinned
-by `tests/test_engine.py::test_hff_counts_repetitions`.
+condition. The events left to an action in progress are counted separately, and
+stand for one application of the operators still to fire (`event_index` at or past
+the next event in `todo`), so one is subtracted for a condition such an operator
+achieves. A condition achieved by an event that already fired (e.g. an `at start`
+increase) needs all its applications anew: subtracting there too would make hff
+drop too far when a repeated durative action starts and rise again when it ends.
+Pinned by `tests/test_engine.py::test_hff_counts_repetitions`.
 
 **The constant `True` never becomes a leaf of a `HeuristicExpression`.** The
 delete relaxation's per-evaluation cost table only holds *facts* (current
