@@ -86,6 +86,7 @@ env.factory.add_engine("tamerlite", "tamerlite.engine", "TamerLite")
 
 HEURISTICS = [
     "hff",
+    "hff_repetitions",
     "hadd",
     "hmax",
     "hff_no_numbers",
@@ -434,7 +435,8 @@ PERFORMANCE_PRUNES: list[
                 c.search in {"gbfs", "dfs", "bfs"}
                 or (
                     c.search == "wastar"
-                    and c.heuristic in {"hff", "hff_no_numbers", "custom", "blind"}
+                    and c.heuristic
+                    in {"hff", "hff_repetitions", "hff_no_numbers", "custom", "blind"}
                 )
             )
         ),
@@ -518,6 +520,7 @@ def generate_states(ss: SearchSpaceABC, state, num_states: int):
 def _inadmissible_flags(problem, heuristic):
     if testing_utils.is_numeric_problem(problem) and heuristic in {
         "hff",
+        "hff_repetitions",
         "hadd",
         "hmax",
     }:
@@ -606,6 +609,7 @@ def test_heuristic_fixed_values():
                 "hmax": [4, 4, 3, 3, 2, 1, 0],
                 "hadd": [9, 8, 5, 8, 4, 1, 0],
                 "hff": [6, 6, 4, 3, 2, 1, 0],
+                "hff_repetitions": [6, 6, 4, 3, 2, 1, 0],
             },
             [
                 "load_at_depot_r0_plt0_p1",
@@ -623,6 +627,7 @@ def test_heuristic_fixed_values():
                 "hmax": [5, 4, 3, 3, 3, 2],
                 "hadd": [12, 9, 6, 5, 4, 4],
                 "hff": [3, 2, 3, 3, 3, 2],
+                "hff_repetitions": [7, 6, 6, 5, 4, 3],
             },
             ["action1", "action2", "action3", "action3", "action4"],
         ),
@@ -657,6 +662,7 @@ def test_heuristic_fixed_values():
 
             heuristic_classes: list[tuple[Callable[..., Heuristic], str]] = [
                 (HFF, "hff"),
+                (partial(HFF, count_repetitions=True), "hff_repetitions"),
                 (HAdd, "hadd"),
                 (HMax, "hmax"),
                 (HMaxExplicit, "hmax_explicit"),
@@ -680,10 +686,11 @@ def test_heuristic_fixed_values():
                         assert values[heuristic_name][i] == h_val
 
 
-def _hmax_on(problem):
-    """Encode `problem` without preprocessing and build an hmax over it with
-    whichever backend is loaded; return the heuristic and the search space."""
-    from tamerlite.core import HMax
+def _heuristic_on(problem, name, **options):
+    """Encode `problem` without preprocessing and build the heuristic
+    `tamerlite.core` calls `name` over it, with `options`, on whichever backend
+    is loaded; return the heuristic and the search space."""
+    import tamerlite.core
 
     lifted_problem, ground_problem, map_back_action_instance = (
         testing_utils.compile_problem(problem)
@@ -697,7 +704,7 @@ def _hmax_on(problem):
         relevance_analysis=False,
     )
     assert encoder.goal is not None
-    heuristic = HMax(
+    heuristic = getattr(tamerlite.core, name)(
         encoder.actions,
         encoder.fluent_domains,
         encoder.events,
@@ -705,6 +712,7 @@ def _hmax_on(problem):
         internal_caching=False,
         cache_value_in_state=False,
         inadmissible_numeric_heuristic_variant=False,
+        **options,
     )
     return heuristic, encoder.search_space
 
@@ -718,12 +726,50 @@ def test_hmax_single_numeric_achiever_does_not_drain():
     the flag; both cores' values on the two problems are pinned by
     `test_heuristic_values`."""
     reload_tamerlite(True)
-    heuristic, _ = _hmax_on(
-        problems_generator.get_problem_hmax_numeric_single_achiever()
+    heuristic, _ = _heuristic_on(
+        problems_generator.get_problem_hmax_numeric_single_achiever(), "HMax"
     )
     assert heuristic._drain_heap is False
-    reopening, _ = _hmax_on(problems_generator.get_problem_hmax_numeric_reopening())
+    reopening, _ = _heuristic_on(
+        problems_generator.get_problem_hmax_numeric_reopening(), "HMax"
+    )
     assert reopening._drain_heap is True
+
+
+@pytest.mark.parametrize("disable_rustamer", [True, False])
+@pytest.mark.parametrize(
+    "timing",
+    [None, StartTiming(), EndTiming()],
+    ids=["instantaneous", "at_start", "at_end"],
+)
+def test_hff_repetitions_counts_applications(timing, disable_rustamer):
+    """hff_repetitions counts an action once per application it needs, but not once per
+    condition needing it: raising `level` to 5 takes 5 pumps, for both goals
+    at once. The events left to a pump in progress count as one of these pumps
+    only if they include the one raising `level`, so every event on the way to
+    the goal lowers it by exactly 1. Plain hff counts the pump once."""
+    reload_tamerlite(disable_rustamer)
+    heuristic, ss = _heuristic_on(
+        problems_generator.get_problem_pump(timing, target=5),
+        "HFF",
+        count_repetitions=True,
+    )
+    if disable_rustamer:  # the Rust core does not expose it
+        assert heuristic.name == "hff_repetitions"
+    state = ss.initial_state()
+    plain, plain_ss = _heuristic_on(
+        problems_generator.get_problem_pump(timing, target=5), "HFF"
+    )
+    assert plain.eval(plain_ss.initial_state(), plain_ss) == (
+        1 if timing is None else 2
+    )
+    values = [heuristic.eval(state, ss)]
+    while not ss.goal_reached(state):
+        # the successor that finishes a pump in progress rather than idling
+        state = min(ss.get_successor_states(state), key=lambda s: heuristic.eval(s, ss))
+        values.append(heuristic.eval(state, ss))
+    events = 5 if timing is None else 10
+    assert values == list(range(events, -1, -1))
 
 
 @pytest.mark.parametrize(
@@ -736,7 +782,8 @@ def test_heuristic_values(problem, data_regression):
     `_no_numbers`/`_inadmissible` variants where applicable) computes on
     generated states of every problem in `PROBLEMS` and
     `HEURISTIC_EDGE_CASE_PROBLEMS`, asserting the two backends agree
-    exactly."""
+    exactly. `hff_repetitions` is only pinned where it differs from `hff`,
+    on the first 100 states."""
 
     values: dict[str, list[int | None]] = {}
     for disable_rustamer in [True, False]:
@@ -763,6 +810,7 @@ def test_heuristic_values(problem, data_regression):
         )
         heuristic_classes: list[tuple[Callable[..., Heuristic], str]] = [
             (HFF, "hff"),
+            (partial(HFF, count_repetitions=True), "hff_repetitions"),
             (HAdd, "hadd"),
             (HMax, "hmax"),
             (partial(HFF, disable_numeric_reasoning=True), "hff_no_numbers"),
@@ -778,6 +826,7 @@ def test_heuristic_values(problem, data_regression):
             inadmissible_numeric_heuristic_flags = [False]
             if testing_utils.is_numeric_problem(problem) and heuristic_name in {
                 "hff",
+                "hff_repetitions",
                 "hadd",
                 "hmax",
             }:
@@ -809,6 +858,12 @@ def test_heuristic_values(problem, data_regression):
                     else:
                         assert computed_values == values[values_key]
 
+    for suffix in ("", "_inadmissible"):
+        repetitions_key = f"hff_repetitions{suffix}"
+        if values.get(repetitions_key) == values.get(f"hff{suffix}"):
+            values.pop(repetitions_key, None)
+        elif repetitions_key in values:
+            values[repetitions_key] = values[repetitions_key][:100]
     data_regression.check(values)
 
 

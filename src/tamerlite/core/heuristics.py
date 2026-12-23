@@ -159,6 +159,8 @@ def _supporting_conditions(
 class Operator:
     id: int
     action: Action = field(compare=False)
+    # the index, among the events of `action`, of the one this operator relaxes
+    event_index: int = field(compare=False)
     effects: tuple[tuple[Fluent, bool | ObjectNode], ...] = field(compare=False)
     constant_increase_effects: dict[Fluent, int | Fraction] = field(compare=False)
     constant_assign_effects: dict[Fluent, int | Fraction] = field(compare=False)
@@ -283,6 +285,14 @@ class DeleteRelaxationHeuristic(Heuristic):
     is unreached, so its cost is only computed once `unreached` (per
     operator, counting distinct leaves) drops to 0; a precondition with an OR
     node is recomputed whenever one of its leaves gets cheaper.
+
+    hff is the number of events in the relaxed plan extracted from these
+    costs, plus the events left to the durative actions in progress. Each
+    action counts once. With `count_repetitions` (hff_repetitions), it counts
+    once per application it needs, i.e. the most any single condition it
+    achieves takes: several applications for a simple numeric condition, one
+    for anything else. Unlike in hadd, it doesn't count again for each
+    condition that needs it.
     """
 
     def __init__(
@@ -297,9 +307,11 @@ class DeleteRelaxationHeuristic(Heuristic):
         inadmissible_numeric_heuristic_variant: bool,
         disable_numeric_reasoning: bool,
         timed_action: Action | None = None,
+        count_repetitions: bool = False,
     ):
         super().__init__(cache_value_in_state)
         self._heuristic_kind = heuristic_kind
+        self._count_repetitions = count_repetitions
         self._events = events
         self._operators: list[Operator] = []
         self._extra_fluents: dict[Action, list[Fluent]] = {}
@@ -377,6 +389,7 @@ class DeleteRelaxationHeuristic(Heuristic):
                         Operator(
                             len(self._operators),
                             a,
+                            i,
                             tuple(effects),
                             constant_increase_effects,
                             constant_assign_effects,
@@ -593,7 +606,7 @@ class DeleteRelaxationHeuristic(Heuristic):
     @property
     def name(self) -> str:
         if self._heuristic_kind == HeuristicKind.HFF:
-            name = "hff"
+            name = "hff_repetitions" if self._count_repetitions else "hff"
         if self._heuristic_kind == HeuristicKind.HADD:
             name = "hadd"
         if self._heuristic_kind == HeuristicKind.HMAX:
@@ -1418,14 +1431,20 @@ class DeleteRelaxationHeuristic(Heuristic):
         if not hff:
             return h, None
 
-        res = 0
+        res = 0.0
         for a, (j, _) in state.todo.items():
             res += len(self._events[a]) - j
 
         if h == 0.0:
             return float(res), None
 
-        relaxed_plan = set()
+        # Per action of the relaxed plan, how many applications to add. The
+        # events left to an action in progress are already counted above, so
+        # plain hff adds 1, or 0 for an action in progress. With
+        # `count_repetitions`, it is the most any condition the action
+        # achieves there takes, and the events left only provide one
+        # application of the operators still to fire, none of the others.
+        relaxed_plan: dict[Action, float] = {}
         stack = _supporting_conditions(self._indexed_goals, cond_cost)
         visited = set(stack)
         while len(stack) > 0:
@@ -1433,15 +1452,25 @@ class DeleteRelaxationHeuristic(Heuristic):
             op = reached_by[g]
             if op < 0:
                 continue
-            relaxed_plan.add(self._operators[op].action)
+            o = self._operators[op]
+            in_progress = state.todo.get(o.action)
+            if self._count_repetitions:
+                # `cond_cost[g]` is `repetitions * o.cost + op_cost[op]`, with
+                # one repetition for a non-numeric effect.
+                repetitions = (cond_cost[g] - op_cost[op]) / o.cost
+                if in_progress is not None and o.event_index >= in_progress[0]:
+                    repetitions -= 1.0
+            else:
+                repetitions = 1.0 if in_progress is None else 0.0
+            if repetitions > relaxed_plan.get(o.action, 0.0):
+                relaxed_plan[o.action] = repetitions
             for cid in _supporting_conditions(self._op_conditions[op], cond_cost):
                 if cid not in visited:
                     visited.add(cid)
                     stack.append(cid)
 
-        for a in relaxed_plan:
-            if a not in state.todo:
-                res += len(self._events[a])
+        for a, repetitions in relaxed_plan.items():
+            res += repetitions * len(self._events[a])
 
         return float(res), None
 
@@ -1599,6 +1628,7 @@ def HFF(
     inadmissible_numeric_heuristic_variant: bool,
     disable_numeric_reasoning: bool = False,
     timed_action: Action | None = None,
+    count_repetitions: bool = False,
 ) -> DeleteRelaxationHeuristic:
     return DeleteRelaxationHeuristic(
         actions,
@@ -1611,6 +1641,7 @@ def HFF(
         inadmissible_numeric_heuristic_variant,
         disable_numeric_reasoning,
         timed_action,
+        count_repetitions,
     )
 
 

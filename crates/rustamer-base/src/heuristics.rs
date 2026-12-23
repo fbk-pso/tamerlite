@@ -256,6 +256,8 @@ impl Clone for CustomHeuristic {
 struct Operator {
     id: OperatorID,
     action: Action,
+    /// The index, among the events of `action`, of the one this operator relaxes.
+    event_index: usize,
     effects: Vec<Expression>,
     constant_increase_effects: FxHashMap<Fluent, f64>,
     constant_assign_effects: FxHashMap<Fluent, f64>,
@@ -1802,6 +1804,9 @@ pub struct DeleteRelaxationHeuristicConfig {
     pub inadmissible_numeric_heuristic_variant: bool,
     pub disable_numeric_reasoning: bool,
     pub timed_action: Option<Action>,
+    /// hff only: count each action of the relaxed plan once per application
+    /// it needs, instead of once (`hff_repetitions`).
+    pub count_repetitions: bool,
 }
 
 /// The delete-relaxation heuristics hmax, hadd and hff, computed by a
@@ -1887,6 +1892,7 @@ pub struct DeleteRelaxationHeuristic {
     internal_caching: HeuristicCache,
     inadmissible_numeric_heuristic_variant: bool,
     disable_numeric_reasoning: bool,
+    count_repetitions: bool,
 }
 
 impl DeleteRelaxationHeuristic {
@@ -2037,6 +2043,7 @@ impl DeleteRelaxationHeuristic {
                     operators.push(Operator {
                         id: OperatorID::new(operators.len()),
                         action: *a,
+                        event_index: i,
                         effects,
                         constant_increase_effects,
                         constant_assign_effects,
@@ -2267,6 +2274,7 @@ impl DeleteRelaxationHeuristic {
             internal_caching: Arc::new(Mutex::new(internal_caching)),
             inadmissible_numeric_heuristic_variant: config.inadmissible_numeric_heuristic_variant,
             disable_numeric_reasoning: config.disable_numeric_reasoning,
+            count_repetitions: config.count_repetitions,
         };
         Ok(res)
     }
@@ -2428,14 +2436,37 @@ impl DeleteRelaxationHeuristic {
             return Ok((Some(res), None));
         }
 
-        let mut relaxed_plan = FxHashSet::with_hasher(FxBuildHasher);
+        // Per action of the relaxed plan, how many applications to add. The
+        // events left to an action in progress are already counted above, so
+        // plain hff adds 1, or 0 for an action in progress. With
+        // `count_repetitions`, it is the most any condition the action
+        // achieves there takes, and the events left only provide one
+        // application of the operators still to fire, none of the others.
+        let mut relaxed_plan: FxHashMap<Action, f64> = FxHashMap::with_hasher(FxBuildHasher);
         let mut stack: Vec<u32> = Vec::new();
         supporting_conditions(&self.goals, &buffers.cond_cost, &mut stack);
         let mut visited: FxHashSet<u32> = stack.iter().copied().collect();
         let mut leaves = Vec::new();
         while let Some(g) = stack.pop() {
             if let Some(op) = buffers.reached_by[g as usize] {
-                relaxed_plan.insert(self.operators[op].action);
+                let o = &self.operators[op];
+                let next_event = state.todo.get(&o.action).map(|(j, _)| *j);
+                let repetitions = if self.count_repetitions {
+                    // `cond_cost[g]` is `repetitions * o.cost + op_cost[op]`,
+                    // with one repetition for a non-numeric effect.
+                    let needed = (buffers.cond_cost[g as usize] - buffers.op_cost[op]) / o.cost;
+                    if next_event.is_some_and(|j| o.event_index >= j) {
+                        needed - 1.0
+                    } else {
+                        needed
+                    }
+                } else if next_event.is_none() {
+                    1.0
+                } else {
+                    0.0
+                };
+                let needed = relaxed_plan.entry(o.action).or_insert(0.0);
+                *needed = needed.max(repetitions);
                 supporting_conditions(&self.op_conditions[op], &buffers.cond_cost, &mut leaves);
                 for cid in leaves.drain(..) {
                     if visited.insert(cid) {
@@ -2444,10 +2475,8 @@ impl DeleteRelaxationHeuristic {
                 }
             }
         }
-        for a in relaxed_plan {
-            if !state.todo.contains_key(&a) {
-                res += self.events[&a] as f64;
-            }
+        for (a, repetitions) in relaxed_plan {
+            res += repetitions * self.events[&a] as f64;
         }
 
         Ok((Some(res), None))
@@ -2580,12 +2609,14 @@ impl DeleteRelaxationHeuristic {
     pub fn name(&self) -> &'static str {
         if self.disable_numeric_reasoning {
             match self.heuristic_kind {
+                HeuristicKind::HFF if self.count_repetitions => "hff_repetitions_no_numbers",
                 HeuristicKind::HFF => "hff_no_numbers",
                 HeuristicKind::HADD => "hadd_no_numbers",
                 HeuristicKind::HMAX => "hmax_no_numbers",
             }
         } else {
             match self.heuristic_kind {
+                HeuristicKind::HFF if self.count_repetitions => "hff_repetitions",
                 HeuristicKind::HFF => "hff",
                 HeuristicKind::HADD => "hadd",
                 HeuristicKind::HMAX => "hmax",

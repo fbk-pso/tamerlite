@@ -16,6 +16,9 @@ hff_inadmissible:
 hff_no_numbers:
 - 0
 - 0
+hff_repetitions_inadmissible:
+- 8
+- 0
 hmax:
 - 1
 - 0

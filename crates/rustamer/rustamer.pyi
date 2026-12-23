@@ -162,6 +162,8 @@ class Heuristic:
         cache_value_in_state: bool,
         inadmissible_numeric_heuristic_variant: bool,
         disable_numeric_reasoning: bool = ...,
+        timed_action: Action | None = ...,
+        count_repetitions: bool = ...,
     ) -> Heuristic: ...
     @staticmethod
     def hadd(

@@ -28,6 +28,16 @@ hff_no_numbers:
 - 0
 - 0
 - 0
+hff_repetitions:
+- 3
+- 2
+- 1
+- 0
+hff_repetitions_inadmissible:
+- 3
+- 2
+- 1
+- 0
 hmax:
 - 3
 - 2

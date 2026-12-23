@@ -62,10 +62,10 @@ Defines parameters for a single search strategy.
 | Field                                    | Type              | Description                                                                                                                                                |
 |------------------------------------------|-------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `search`                                 | `Optional[str]`   | Search algorithm to use. Supported values: `"astar"`, `"wastar"`, `"gbfs"`, `"bfs"`, `"dfs"`, `"ehc"`, `"novbfs_hg"`, `"novbfs_lg"`. Default: `"wastar"`. `"novbfs_hg"`/`"novbfs_lg"` (partitioned numeric novelty search, cost-maximizing/cost-minimizing final tie-break) use the configured `heuristic` (default `"hff"`) both to partition novelty (`floor(h)`) and as a tie-breaker, and ignore `weight`. |
-| `heuristic`                              | `Optional[str]`   | Heuristic used by heuristic search algorithms. Supported values: `"hff"`, `"hadd"`, `"hmax"`, `"hmax_explicit"`, `"blind"`, `"custom"`. Default: `"hff"`.  |
+| `heuristic`                              | `Optional[str]`   | Heuristic used by heuristic search algorithms. Supported values: `"hff"`, `"hff_repetitions"`, `"hadd"`, `"hmax"`, `"hmax_explicit"`, `"blind"`, `"custom"`. Default: `"hff"`. `"hff_repetitions"` is `"hff"` counting each action of the relaxed plan once per application its numeric conditions need, instead of once: it often guides the search much better on numeric problems, but plans can get longer. |
 | `weight`                                 | `Optional[float]` | Heuristic weight used by weighted search variants like `wastar`. Must be between 0 and 1. Default: `0.8`.                                                  |
 | `internal_heuristic_cache`               | `bool`            | Enable internal caching within the heuristic. Default: `True`.                                                                                             |
-| `inadmissible_numeric_heuristic_variant` | `bool`            | Enable the inadmissible numeric variant for `hff`, `hadd`, `hmax` heuristics. Default: `False`.                                                            |
+| `inadmissible_numeric_heuristic_variant` | `bool`            | Enable the inadmissible numeric variant for `hff`, `hff_repetitions`, `hadd`, `hmax` heuristics. Default: `False`.                                                            |
 | `early_termination`                      | `bool`            | Stop as soon as a generated successor state satisfies the goal, instead of waiting until the state is selected for expansion. Default: `False`.            |
 | `weak_equality`                          | `bool`            | Use weaker state equality on temporal problems. If no plan is found, retry with weak equality disabled. Default: `False`.                                  |
 | `relevant_equality`                      | `bool`            | Restrict the duplicate-state detection key to fluents that can affect search outcome, ignoring pure bookkeeping fluents. Default: `True`.                 |
@@ -82,7 +82,7 @@ Defines a multi-queue search strategy composed of multiple `HeuristicParams`.
 |------------------------------------------|-------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `queues`                                 | `List[HeuristicParams]` | A list of independent heuristic configurations.                                                                                                            |
 | `internal_heuristic_cache`               | `bool`                  | Enable internal caching within the heuristic. Default: `True`.                                                                                             |
-| `inadmissible_numeric_heuristic_variant` | `bool`                  | Enable the inadmissible numeric variant for `hff`, `hadd`, `hmax` heuristics. Default: `False`.                                                            |
+| `inadmissible_numeric_heuristic_variant` | `bool`                  | Enable the inadmissible numeric variant for `hff`, `hff_repetitions`, `hadd`, `hmax` heuristics. Default: `False`.                                                            |
 | `early_termination`                      | `bool`                  | Stop as soon as a generated successor state satisfies the goal, instead of waiting until the state is selected for expansion. Default: `False`.            |
 | `weak_equality`                          | `bool`                  | Use weaker state equality on temporal problems. If no plan is found, retry with weak equality disabled. Default: `False`.                                  |
 | `symmetry_breaking`                      | `bool`                  | Prune equivalent symmetric states during search. Default: `True`.                                                                                          |
@@ -150,7 +150,7 @@ The fields of `HeuristicModeParams` are:
 
 | Parameter | Default | Description |
 |---|---|---|
-| `heuristic` | `"hff"` | `"hff"`, `"hadd"` or `"hmax"` |
+| `heuristic` | `"hff"` | `"hff"`, `"hff_repetitions"`, `"hadd"` or `"hmax"` |
 | `disable_numeric_reasoning` | `False` | Treat every numeric condition as costing one action when false |
 | `inadmissible_numeric_heuristic_variant` | `False` | Same as in `SearchParams` |
 | `internal_heuristic_cache` | `False` | Memoize values per state (unbounded memory) |
