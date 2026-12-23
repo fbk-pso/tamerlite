@@ -145,6 +145,7 @@ _HEURISTIC_NAMES = (
     "custom",
     "blind",
     "hff",
+    "hff_repetitions",
     "hadd",
     "hmax",
     "hmax_explicit",
@@ -265,6 +266,9 @@ class _HeuristicEvaluator:
         dnr = params.disable_numeric_reasoning
         constructors: dict[str, _HeuristicCallable] = {
             "hff": partial(HFF, disable_numeric_reasoning=dnr),
+            "hff_repetitions": partial(
+                HFF, disable_numeric_reasoning=dnr, count_repetitions=True
+            ),
             "hadd": partial(HAdd, disable_numeric_reasoning=dnr),
             "hmax": partial(HMax, disable_numeric_reasoning=dnr),
         }
@@ -549,6 +553,7 @@ class TamerLite(
         else:
             hh_map: dict[str, _HeuristicCallable] = {
                 "hff": HFF,
+                "hff_repetitions": partial(HFF, count_repetitions=True),
                 "hadd": HAdd,
                 "hmax": HMax,
                 "hmax_explicit": HMaxExplicit,

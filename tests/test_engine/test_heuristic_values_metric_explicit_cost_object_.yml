@@ -23,7 +23,7 @@ hadd_no_numbers:
 - 0
 - 0
 hff:
-- 2
+- 1
 - 1
 - 1
 - 0
@@ -31,7 +31,7 @@ hff:
 - 0
 - 0
 hff_inadmissible:
-- 2
+- 1
 - 1
 - 1
 - 0
@@ -42,6 +42,22 @@ hff_no_numbers:
 - 0
 - 0
 - 0
+- 0
+- 0
+- 0
+- 0
+hff_repetitions:
+- 2
+- 1
+- 1
+- 0
+- 0
+- 0
+- 0
+hff_repetitions_inadmissible:
+- 2
+- 1
+- 1
 - 0
 - 0
 - 0

@@ -19,6 +19,7 @@
 name="tamerlite", params=...)`)."""
 
 from collections.abc import Callable
+from functools import partial
 
 import pytest
 from unified_planning.engines import HeuristicGuarantee
@@ -40,11 +41,12 @@ import problems_generator
 import tamerlite
 import tamerlite.converter
 import tamerlite.encoder
+from tamerlite.core.heuristics import DeleteRelaxationHeuristic
 from testing_utils import reload_tamerlite
 
 get_environment().credits_stream = None
 
-HEURISTICS = ["hff", "hadd", "hmax"]
+HEURISTICS = ["hff", "hff_repetitions", "hadd", "hmax"]
 
 
 def _params(heuristic: str, **kwargs) -> dict[str, tamerlite.HeuristicModeParams]:
@@ -86,7 +88,13 @@ def _core_value(problem: Problem, heuristic: str) -> float | None:
         relevant_equality=False,
     )
     assert encoder.goal is not None
-    h = {"hff": HFF, "hadd": HAdd, "hmax": HMax}[heuristic](
+    constructors: dict[str, Callable[..., DeleteRelaxationHeuristic]] = {
+        "hff": HFF,
+        "hff_repetitions": partial(HFF, count_repetitions=True),
+        "hadd": HAdd,
+        "hmax": HMax,
+    }
+    h = constructors[heuristic](
         encoder.considered_actions,
         encoder.fluent_domains,
         encoder.events,

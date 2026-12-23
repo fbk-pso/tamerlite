@@ -70,6 +70,30 @@ hff_no_numbers:
 - 0
 - 0
 - 0
+hff_repetitions:
+- 2
+- 1
+- 0
+- null
+- null
+- null
+- null
+- null
+- null
+- null
+- null
+hff_repetitions_inadmissible:
+- 2
+- 1
+- 0
+- null
+- null
+- null
+- null
+- null
+- null
+- null
+- null
 hmax:
 - 2
 - 1

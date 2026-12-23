@@ -27,11 +27,11 @@ hff:
 - 1
 - 0
 hff_inadmissible:
-- 8
-- 8
-- 6
-- 4
-- 2
+- 1
+- 1
+- 1
+- 1
+- 1
 - 0
 hff_no_numbers:
 - 0
@@ -39,6 +39,13 @@ hff_no_numbers:
 - 0
 - 0
 - 0
+- 0
+hff_repetitions_inadmissible:
+- 8
+- 8
+- 6
+- 4
+- 2
 - 0
 hmax:
 - 1

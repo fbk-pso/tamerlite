@@ -46,7 +46,7 @@ impl Heuristic {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (actions, fluent_domains, events, goals, internal_caching, cache_value_in_state, inadmissible_numeric_heuristic_variant, disable_numeric_reasoning=false, timed_action=None))]
+    #[pyo3(signature = (actions, fluent_domains, events, goals, internal_caching, cache_value_in_state, inadmissible_numeric_heuristic_variant, disable_numeric_reasoning=false, timed_action=None, count_repetitions=false))]
     #[allow(clippy::too_many_arguments)]
     pub fn hff(
         actions: Vec<Action>,
@@ -58,6 +58,7 @@ impl Heuristic {
         inadmissible_numeric_heuristic_variant: bool,
         disable_numeric_reasoning: bool,
         timed_action: Option<Action>,
+        count_repetitions: bool,
     ) -> PyResult<Self> {
         Ok(Heuristic {
             variant: HeuristicVariant::DeleteRelaxation(DeleteRelaxationHeuristic::new(
@@ -71,6 +72,7 @@ impl Heuristic {
                     inadmissible_numeric_heuristic_variant,
                     disable_numeric_reasoning,
                     timed_action,
+                    count_repetitions,
                 },
             )?),
             cache_value_in_state,
@@ -103,6 +105,7 @@ impl Heuristic {
                     inadmissible_numeric_heuristic_variant,
                     disable_numeric_reasoning,
                     timed_action,
+                    count_repetitions: false,
                 },
             )?),
             cache_value_in_state,
@@ -135,6 +138,7 @@ impl Heuristic {
                     inadmissible_numeric_heuristic_variant,
                     disable_numeric_reasoning,
                     timed_action,
+                    count_repetitions: false,
                 },
             )?),
             cache_value_in_state,
