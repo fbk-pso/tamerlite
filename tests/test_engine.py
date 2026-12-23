@@ -46,6 +46,7 @@ from unified_planning.shortcuts import (
     BoolType,
     ClosedTimeInterval,
     Div,
+    DurativeAction,
     EndTiming,
     Equals,
     Fluent,
@@ -1846,6 +1847,62 @@ def test_enumeration_dedups_classical_states(memory_bounded, bloom_dedup):
     assert int(res.metrics["first_plan_length"]) == len(oneshot.plan.actions)
     assert [len(p) for p in res.metrics["plans"]] == [n_cells - 1]
     assert int(res.metrics["expanded_states"]) <= n_cells
+
+
+def _temporal_line_problem(n_cells: int) -> Problem:
+    """`_line_problem` with durative moves."""
+    cell = UserType("Cell")
+    at = Fluent("at", BoolType(), c=cell)
+    adjacent = Fluent("adjacent", BoolType(), a=cell, b=cell)
+    move = DurativeAction("move", a=cell, b=cell)
+    a, b = move.parameter("a"), move.parameter("b")
+    move.set_fixed_duration(1)
+    move.add_condition(StartTiming(), at(a))
+    move.add_condition(StartTiming(), adjacent(a, b))
+    move.add_effect(StartTiming(), at(a), False)
+    move.add_effect(EndTiming(), at(b), True)
+    problem = Problem("temporal_line")
+    problem.add_fluent(at, default_initial_value=False)
+    problem.add_fluent(adjacent, default_initial_value=False)
+    problem.add_action(move)
+    cells = [Object(f"c{i}", cell) for i in range(n_cells)]
+    problem.add_objects(cells)
+    for x, y in itertools.pairwise(cells):
+        problem.set_initial_value(adjacent(x, y), True)
+        problem.set_initial_value(adjacent(y, x), True)
+    problem.set_initial_value(at(cells[0]), True)
+    problem.add_goal(at(cells[-1]))
+    return problem
+
+
+@pytest.mark.parametrize("memory_bounded", [False, True])
+def test_enumeration_tighten_bound(memory_bounded):
+    """`tighten_bound` lowers the bound to the shortest plan found: fewer states
+    are expanded and the shortest plans are those of the fixed-bound search."""
+    reload_tamerlite(False)
+    if not tamerlite.core.use_rustamer:
+        pytest.skip("plan enumeration requires rustamer")
+    problem = _temporal_line_problem(4)
+    results = {}
+    for tighten in (False, True):
+        search = tamerlite.SearchParams(
+            search="wastar",
+            heuristic="hadd",
+            max_len=10,
+            # Compression would make the problem classical, where states are deduped.
+            compression_safe_actions=False,
+            incomplete_memory_bounded_search=memory_bounded,
+            keep_only_shortest_plans=tighten,
+            tighten_bound=tighten,
+        )
+        with OneshotPlanner(name="tamerlite", params={"search": search}) as planner:
+            results[tighten] = planner.solve(problem).metrics
+    fixed, tight = results[False], results[True]
+    lengths = [len(p) for p in fixed["plans"]]
+    assert min(lengths) < max(lengths)
+    shortest = sorted(p for p in fixed["plans"] if len(p) == min(lengths))
+    assert sorted(tight["plans"]) == shortest
+    assert int(tight["expanded_states"]) < int(fixed["expanded_states"])
 
 
 def test_simplify():

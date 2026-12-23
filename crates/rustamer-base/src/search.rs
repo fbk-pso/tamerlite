@@ -1196,6 +1196,8 @@ impl<P> DedupStore<P> for NoDedup {
 /// (a classical problem, or `weak_equality`) it is the store of the oneshot
 /// search, so up to the first plan this is that search; otherwise it is
 /// `NoDedup`. A successor is recorded before the bound check, as `rust_anytime` did.
+///
+/// With `tighten_bound`, each shorter plan lowers `bound` to its length.
 #[allow(clippy::too_many_arguments)]
 fn enumerate_search<H, S, St, O, D>(
     ss: &S,
@@ -1204,6 +1206,7 @@ fn enumerate_search<H, S, St, O, D>(
     max_len: f64,
     keep_only_shortest: bool,
     max_plans: Option<usize>,
+    tighten_bound: bool,
     name: &str,
     strategy: &mut St,
     open: &mut O,
@@ -1251,16 +1254,22 @@ where
                 break;
             }
         }
-        expanded_states += 1;
         let state = St::state_of(&current).as_state();
+        // Queued before the bound was lowered.
+        if tighten_bound && state.g > bound {
+            continue;
+        }
+        expanded_states += 1;
         if ss.goal_reached(state, None)? {
             let path = extract_path(state);
             if (path.len() as f64) <= bound {
                 if bound.is_infinite() {
                     bound = path.len() as f64;
                     metrics.insert("first_plan_length", path.len().to_string());
+                } else if tighten_bound {
+                    bound = path.len() as f64;
                 }
-                // What is stored never changes the search itself.
+                // The store itself never changes the search.
                 store.offer(path, plans_found);
                 plans_found += 1;
             }
@@ -1318,14 +1327,15 @@ pub fn wastar_search_enumerate<H: HeuristicTrait, S: SearchSpaceTrait>(
     memory_bounded: bool,
     keep_only_shortest: bool,
     max_plans: Option<usize>,
+    tighten_bound: bool,
     weak_equality: bool,
     bloom_dedup: bool,
 ) -> PyResult<EnumerateResult> {
     // `rust_anytime` dedups exactly where the oneshot policy dedups every state.
     let dedup_all = DedupPolicy::new(ss, weak_equality) == DedupPolicy::All;
     info!(
-        "wastar_search_enumerate: weight={} max_len={} timeout={:?} memory_bounded={} dedup={} bloom_dedup={}",
-        weight, max_len, timeout, memory_bounded, dedup_all, bloom_dedup
+        "wastar_search_enumerate: weight={} max_len={} timeout={:?} memory_bounded={} dedup={} bloom_dedup={} tighten_bound={}",
+        weight, max_len, timeout, memory_bounded, dedup_all, bloom_dedup, tighten_bound
     );
     const NAME: &str = "wastar_search_enumerate";
     if memory_bounded {
@@ -1341,6 +1351,7 @@ pub fn wastar_search_enumerate<H: HeuristicTrait, S: SearchSpaceTrait>(
                 max_len,
                 keep_only_shortest,
                 max_plans,
+                tighten_bound,
                 NAME,
                 &mut strategy,
                 &mut open,
@@ -1355,6 +1366,7 @@ pub fn wastar_search_enumerate<H: HeuristicTrait, S: SearchSpaceTrait>(
                 max_len,
                 keep_only_shortest,
                 max_plans,
+                tighten_bound,
                 NAME,
                 &mut strategy,
                 &mut open,
@@ -1368,6 +1380,7 @@ pub fn wastar_search_enumerate<H: HeuristicTrait, S: SearchSpaceTrait>(
                 max_len,
                 keep_only_shortest,
                 max_plans,
+                tighten_bound,
                 NAME,
                 &mut strategy,
                 &mut open,
@@ -1386,6 +1399,7 @@ pub fn wastar_search_enumerate<H: HeuristicTrait, S: SearchSpaceTrait>(
                 max_len,
                 keep_only_shortest,
                 max_plans,
+                tighten_bound,
                 NAME,
                 &mut strategy,
                 &mut open,
@@ -1399,6 +1413,7 @@ pub fn wastar_search_enumerate<H: HeuristicTrait, S: SearchSpaceTrait>(
                 max_len,
                 keep_only_shortest,
                 max_plans,
+                tighten_bound,
                 NAME,
                 &mut strategy,
                 &mut open,

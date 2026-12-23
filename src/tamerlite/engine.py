@@ -206,6 +206,8 @@ class SearchParams(HeuristicParams):
     # exact visited set instead of the Bloom filter (no false positives; memory
     # grows with the visited states, the open list stays bounded).
     bloom_dedup: bool = True
+    # With max_len: lower the bound to the length of each shorter plan found.
+    tighten_bound: bool = False
 
 
 @dataclass(frozen=True)
@@ -1243,6 +1245,7 @@ class TamerLite(
             max_plans=params.max_plans,
             weak_equality=params.weak_equality,
             bloom_dedup=params.bloom_dedup,
+            tighten_bound=params.tighten_bound,
         )
         timed_idx = encoder.timed_action.idx if encoder.timed_action else None
         plans = []

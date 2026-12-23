@@ -2,7 +2,7 @@
 # Enumerate all plans with at most max_len events (inf: length of the first plan found).
 # Usage: python3 run_tamerlite_more_plans_anytime.py --problem P.anml --heuristic hadd \
 #            --timeout 600 --max_len inf --output plans.csv [--symmetry_breaking] [--max_plans 500|inf]
-#            [--no_memory_bounded] [--no_bloom_dedup]
+#            [--no_memory_bounded] [--no_bloom_dedup] [--tighten_bound]
 
 import argparse
 import csv
@@ -39,6 +39,11 @@ def main():
         action="store_true",
         help="exact visited-state dedup instead of the Bloom filter (unbounded memory)",
     )
+    parser.add_argument(
+        "--tighten_bound",
+        action="store_true",
+        help="lower the length bound each time a shorter plan is found",
+    )
     parser.add_argument("--max_plans", default="500",
                         help="plans stored: shortest first, earliest on ties ('inf' = all)")
     args = parser.parse_args()
@@ -58,6 +63,7 @@ def main():
         symmetry_breaking=args.symmetry_breaking,
         keep_only_shortest_plans=args.keep_only_shortest,
         bloom_dedup=not args.no_bloom_dedup,
+        tighten_bound=args.tighten_bound,
         max_plans=None if args.max_plans == "inf" else int(args.max_plans),
     )
     with OneshotPlanner(name="tamerlite", params={"search": params}) as planner:
